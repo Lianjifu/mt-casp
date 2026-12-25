@@ -14,6 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from mtcasp.domain.errors import ConflictError
+
 
 class ErrorCode(StrEnum):
     """对外错误码。"""
@@ -47,6 +49,20 @@ class ErrorResponse(BaseModel):
     """错误响应包装。"""
 
     error: ErrorDetail
+
+
+__all__ = [
+    "ConflictError",
+    "ErrorCode",
+    "ErrorDetail",
+    "ErrorResponse",
+    "ForbiddenError",
+    "NotFoundError",
+    "PlatformError",
+    "QuotaExceededError",
+    "UnauthorizedError",
+    "ValidationFailedError",
+]
 
 
 class PlatformError(Exception):
@@ -90,16 +106,6 @@ class ForbiddenError(PlatformError):
 class UnauthorizedError(PlatformError):
     def __init__(self, message: str = "未认证或令牌已失效") -> None:
         super().__init__(message, code=ErrorCode.UNAUTHORIZED, status_code=401)
-
-
-class ConflictError(PlatformError):
-    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            message,
-            details=details,
-            code=ErrorCode.IDEMPOTENCY_KEY_CONFLICT,
-            status_code=409,
-        )
 
 
 class QuotaExceededError(PlatformError):

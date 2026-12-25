@@ -171,8 +171,8 @@ class ProjectRepository:
         tenant_id: uuid.UUID,
         slug: str,
         name: str,
-        description: str | None,
         owner_user_id: uuid.UUID,
+        description: str | None = None,
     ) -> Project:
         model = ProjectModel(
             tenant_id=tenant_id,

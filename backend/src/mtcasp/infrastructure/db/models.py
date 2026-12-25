@@ -8,16 +8,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     UniqueConstraint,
     func,
@@ -356,6 +358,194 @@ class ClusterSnapshot(Base):
     )
 
 
+class Job(Base, TimestampMixin):
+    """一次计算请求。
+
+    ``idempotency_key`` 在租户内唯一；``request_hash`` 用于判定重复请求
+    内容是否一致（一致→返回原任务，不一致→409 冲突）。
+    """
+
+    __tablename__ = "jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    template_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("template_versions.id"), nullable=False
+    )
+    application_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("application_versions.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    parameters: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    resource_request: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    input_manifest: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'[]'::jsonb")
+    )
+    env_snapshot: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    submitter_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_jobs_tenant_id"),)
+
+
+class JobAttempt(Base, TimestampMixin):
+    """一次执行尝试。重试产生新行，历史不覆盖。"""
+
+    __tablename__ = "job_attempts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    cluster_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clusters.id"), nullable=True)
+    pool_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("resource_pools.id"), nullable=True
+    )
+    external_job_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failure_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    failure_detail: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    workspace_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    submit_receipt: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    __table_args__ = (UniqueConstraint("job_id", "attempt_number", name="uq_job_attempts_job_id"),)
+
+
+class JobEvent(Base):
+    """状态迁移事件。只追加。"""
+
+    __tablename__ = "job_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("job_attempts.id"), nullable=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="SYSTEM")
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("job_id", "seq", name="uq_job_events_job_id"),)
+
+
+class TenantQuota(Base):
+    """租户配额。上限值，会被管理员修改。"""
+
+    __tablename__ = "tenant_quotas"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    scope_type: Mapped[str] = mapped_column(String(16), primary_key=True, default="TENANT")
+    #: 作用域对象 ID。租户级配额用 tenant_id 自身——复合主键列不允许 NULL，
+    #: 用可空列会需要部分唯一索引，语义反而更绕。
+    scope_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    max_concurrent_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    max_cpu_cores: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_gpu_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_mem_mb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    max_storage_mb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    max_core_hours_period: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ResourceReservation(Base):
+    """资源预占。事实记录，只增不减直到释放。"""
+
+    __tablename__ = "resource_reservations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    pool_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("resource_pools.id"), nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("job_attempts.id"), nullable=True
+    )
+    cpu_cores: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mem_mb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    gpu_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="HELD")
+    reserved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OutboxEvent(Base):
+    """事务性发件箱。与业务写同事务提交，异步发布。"""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    topic: Mapped[str] = mapped_column(String(64), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    aggregate_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 Index("ix_memberships_tenant_id", Membership.tenant_id)
 Index("ix_projects_tenant_id_created_at", Project.tenant_id, Project.created_at)
 Index("ix_refresh_tokens_user_id", RefreshToken.user_id)
@@ -364,3 +554,14 @@ Index("ix_applications_category", Application.category)
 Index("ix_template_versions_application_version_id", TemplateVersion.application_version_id)
 Index("ix_resource_pools_cluster_id", ResourcePool.cluster_id)
 Index("ix_cluster_snapshots_cluster_id", ClusterSnapshot.cluster_id)
+Index("ix_jobs_status_priority", Job.status, Job.priority)
+Index("ix_jobs_tenant_project", Job.tenant_id, Job.project_id, Job.created_at)
+Index("ix_job_attempts_job_id", JobAttempt.job_id)
+Index("ix_job_events_job_id_seq", JobEvent.job_id, JobEvent.seq)
+Index(
+    "ix_resource_reservations_tenant_status",
+    ResourceReservation.tenant_id,
+    ResourceReservation.status,
+)
+Index("ix_resource_reservations_job_id", ResourceReservation.job_id)
+Index("ix_outbox_events_status_available_at", OutboxEvent.status, OutboxEvent.available_at)

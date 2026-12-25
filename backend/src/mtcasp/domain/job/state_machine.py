@@ -40,8 +40,8 @@ ACTIVE_JOB_STATUSES: frozenset[JobStatus] = frozenset(
 
 #: 合法的状态迁移表
 TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
-    JobStatus.CREATED: frozenset({JobStatus.VALIDATING, JobStatus.REJECTED}),
-    JobStatus.VALIDATING: frozenset({JobStatus.QUEUED, JobStatus.REJECTED}),
+    JobStatus.CREATED: frozenset({JobStatus.VALIDATING, JobStatus.REJECTED, JobStatus.CANCELLED}),
+    JobStatus.VALIDATING: frozenset({JobStatus.QUEUED, JobStatus.REJECTED, JobStatus.CANCELLED}),
     JobStatus.QUEUED: frozenset({JobStatus.DISPATCHING, JobStatus.REJECTED, JobStatus.CANCELLED}),
     JobStatus.DISPATCHING: frozenset(
         {

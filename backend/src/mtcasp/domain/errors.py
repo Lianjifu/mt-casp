@@ -41,3 +41,12 @@ class InvalidTransitionError(DomainError):
     def __init__(self, message: str = "非法状态迁移") -> None:
         super().__init__(message)
         self.message = message
+
+
+class ConflictError(DomainError):
+    """冲突：幂等键内容不一致、唯一约束冲突、终态任务再操作等。"""
+
+    def __init__(self, message: str = "操作冲突", details: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}

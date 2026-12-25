@@ -17,7 +17,9 @@ from mtcasp.domain.application.entities import (
     TemplateVersion,
 )
 from mtcasp.domain.application.validation import ValidationResult
+from mtcasp.domain.job.entities import Job, JobEvent
 from mtcasp.domain.resource.entities import ResourcePool
+from mtcasp.domain.resource.quota import QuotaUsage
 from mtcasp.domain.tenant.rbac import Capability
 
 
@@ -279,4 +281,147 @@ class ValidationResponse(BaseModel):
                 ValidationIssueResponse(field=issue.field, message=issue.message, code=issue.code)
                 for issue in result.issues
             ],
+        )
+
+
+class JobInputModel(BaseModel):
+    """输入文件引用。"""
+
+    role: str = Field(min_length=1, max_length=64)
+    artifact_id: uuid.UUID | None = None
+    filename: str = Field(default="", max_length=255)
+    checksum_sha256: str | None = Field(default=None, max_length=64)
+
+
+class JobSubmitRequest(BaseModel):
+    """提交任务请求。"""
+
+    project_id: uuid.UUID
+    template_version_id: uuid.UUID
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    resource_request: dict[str, Any] = Field(default_factory=dict)
+    inputs: list[JobInputModel] = Field(default_factory=list)
+    name: str | None = Field(default=None, max_length=255)
+    priority: int = Field(default=100, ge=0, le=1000)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class JobResponse(BaseModel):
+    """任务响应。"""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    template_version_id: uuid.UUID
+    application_version_id: uuid.UUID
+    status: str
+    priority: int = 100
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    resource_request: dict[str, Any] = Field(default_factory=dict)
+    input_manifest: list[dict[str, Any]] = Field(default_factory=list)
+    env_snapshot: dict[str, Any] = Field(default_factory=dict)
+    name: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    version: int = 1
+    queued_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, job: Job) -> JobResponse:
+        """从领域对象构造。"""
+        return cls(
+            id=job.id,
+            project_id=job.project_id,
+            template_version_id=job.template_version_id,
+            application_version_id=job.application_version_id,
+            status=job.status.value,
+            priority=job.priority,
+            parameters=dict(job.parameters or {}),
+            resource_request=dict(job.resource_request or {}),
+            input_manifest=list(job.input_manifest or []),
+            env_snapshot=dict(job.env_snapshot or {}),
+            name=job.name,
+            error_code=job.error_code,
+            error_message=job.error_message,
+            version=job.version,
+            queued_at=job.queued_at,
+            started_at=job.started_at,
+            finished_at=job.finished_at,
+            created_at=job.created_at,
+        )
+
+
+class JobSubmitResponse(BaseModel):
+    """提交任务响应。"""
+
+    id: uuid.UUID
+    status: str
+    created_at: datetime | None = None
+    #: 命中幂等键时为 True——返回的是此前已创建的任务
+    idempotent_replay: bool = False
+    job: JobResponse
+
+
+class JobEventResponse(BaseModel):
+    """状态迁移事件。"""
+
+    seq: int
+    from_status: str | None = None
+    to_status: str
+    actor_type: str = "SYSTEM"
+    message: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, event: JobEvent) -> JobEventResponse:
+        """从领域对象构造。"""
+        return cls(
+            seq=event.seq,
+            from_status=event.from_status.value if event.from_status else None,
+            to_status=event.to_status.value,
+            actor_type=event.actor_type,
+            message=event.message,
+            payload=dict(event.payload or {}),
+            created_at=event.created_at,
+        )
+
+
+class QuotaResponse(BaseModel):
+    """配额视图：生效值、已用与剩余。"""
+
+    max_concurrent_jobs: int = 0
+    max_cpu_cores: int = 0
+    max_gpu_count: int = 0
+    max_mem_mb: int = 0
+    max_storage_mb: int = 0
+    max_core_hours_period: float = 0
+    used_cpu_cores: int = 0
+    used_gpu_count: int = 0
+    used_mem_mb: int = 0
+    active_jobs: int = 0
+    remaining_cpu_cores: int | None = None
+    remaining_gpu_count: int | None = None
+    remaining_concurrent_jobs: int = 0
+
+    @classmethod
+    def from_usage(cls, usage: QuotaUsage) -> QuotaResponse:
+        """从领域对象构造。"""
+        quota = usage.quota
+        return cls(
+            max_concurrent_jobs=quota.max_concurrent_jobs,
+            max_cpu_cores=quota.max_cpu_cores,
+            max_gpu_count=quota.max_gpu_count,
+            max_mem_mb=quota.max_mem_mb,
+            max_storage_mb=quota.max_storage_mb,
+            max_core_hours_period=quota.max_core_hours_period,
+            used_cpu_cores=usage.used_cpu_cores,
+            used_gpu_count=usage.used_gpu_count,
+            used_mem_mb=usage.used_mem_mb,
+            active_jobs=usage.active_jobs,
+            remaining_cpu_cores=usage.remaining_cpu_cores,
+            remaining_gpu_count=usage.remaining_gpu_count,
+            remaining_concurrent_jobs=usage.remaining_concurrent_jobs,
         )

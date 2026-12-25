@@ -14,6 +14,9 @@ from mtcasp.domain.errors import (
     ConcurrentModificationError as DomainConcurrentModification,
 )
 from mtcasp.domain.errors import (
+    ConflictError as DomainConflict,
+)
+from mtcasp.domain.errors import (
     DuplicateError as DomainDuplicate,
 )
 from mtcasp.domain.errors import (
@@ -22,7 +25,15 @@ from mtcasp.domain.errors import (
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.interfaces.api.errors import ErrorCode, ErrorDetail, ErrorResponse, PlatformError
 from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
-from mtcasp.interfaces.api.routers import admin_resources, auth, catalog, health, projects
+from mtcasp.interfaces.api.routers import (
+    admin_resources,
+    auth,
+    catalog,
+    health,
+    jobs,
+    projects,
+    quotas,
+)
 from mtcasp.settings import Settings, get_settings
 
 logger = get_logger(__name__)
@@ -101,6 +112,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request, code=ErrorCode.IDEMPOTENCY_KEY_CONFLICT, message=exc.message, status_code=409
         )
 
+    @app.exception_handler(DomainConflict)
+    async def _handle_domain_conflict(request: Request, exc: DomainConflict) -> JSONResponse:
+        return _error_response(
+            request,
+            code=ErrorCode.IDEMPOTENCY_KEY_CONFLICT,
+            message=exc.message,
+            status_code=409,
+            details=exc.details,
+        )
+
     @app.exception_handler(DomainConcurrentModification)
     async def _handle_concurrent_modification(
         request: Request, exc: DomainConcurrentModification
@@ -149,6 +170,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(projects.router)
     app.include_router(catalog.router)
+    app.include_router(jobs.router)
+    app.include_router(quotas.router)
     app.include_router(admin_resources.router)
 
     return app

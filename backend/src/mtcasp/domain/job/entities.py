@@ -1,0 +1,94 @@
+"""任务领域模型。
+
+**Job 是逻辑计算请求，JobAttempt 是一次执行尝试**——两者分开维护，
+失败重试创建新 Attempt 并保留历史状态、集群映射与计量记录。
+
+Job 固定软件版本、模板版本、参数快照、输入文件哈希与运行环境版本，
+因此任何一次计算都可追溯、可复现。
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from mtcasp.domain.enums import AttemptStatus, JobStatus
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """一次计算请求。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    project_id: uuid.UUID
+    template_version_id: uuid.UUID
+    application_version_id: uuid.UUID
+    status: JobStatus
+    priority: int = 100
+    parameters: dict[str, Any] = field(default_factory=dict)
+    resource_request: dict[str, Any] = field(default_factory=dict)
+    input_manifest: list[dict[str, Any]] = field(default_factory=list)
+    env_snapshot: dict[str, Any] = field(default_factory=dict)
+    idempotency_key: str = ""
+    request_hash: str = ""
+    submitter_id: uuid.UUID | None = None
+    name: str | None = None
+    batch_id: uuid.UUID | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    version: int = 1
+    queued_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    @property
+    def is_active(self) -> bool:
+        """是否仍在处理中。"""
+        from mtcasp.domain.job.state_machine import is_active
+
+        return is_active(self.status)
+
+
+@dataclass(frozen=True, slots=True)
+class JobAttempt:
+    """一次执行尝试。重试产生新行，历史不覆盖。"""
+
+    id: uuid.UUID
+    job_id: uuid.UUID
+    attempt_number: int
+    status: AttemptStatus
+    cluster_id: uuid.UUID | None = None
+    pool_id: uuid.UUID | None = None
+    external_job_id: str | None = None
+    exit_code: int | None = None
+    failure_category: str | None = None
+    failure_detail: dict[str, Any] = field(default_factory=dict)
+    submitted_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    workspace_path: str | None = None
+    submit_receipt: dict[str, Any] = field(default_factory=dict)
+    version: int = 1
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JobEvent:
+    """状态迁移事件。只追加，不修改——前端时间线直接渲染它。"""
+
+    id: int
+    job_id: uuid.UUID
+    seq: int
+    to_status: JobStatus
+    from_status: JobStatus | None = None
+    attempt_id: uuid.UUID | None = None
+    actor_type: str = "SYSTEM"
+    actor_id: uuid.UUID | None = None
+    message: str | None = None
+    payload: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None

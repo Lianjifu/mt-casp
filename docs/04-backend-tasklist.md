@@ -445,6 +445,46 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 
 **lint 配置调整**：RUF001/002/003（全角标点误报，中文技术文档正常书写）已加入忽略；`BLE` 规则启用以约束宽泛异常捕获。
 
+### B2 任务提交与配额预占：已完成并通过验证
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| DB-05 | ✅ 已验证 | `jobs` / `job_attempts` / `job_events` 表 + 迁移 `0004_jobs_and_quotas` |
+| DB-09 | ✅ 已验证 | `application/job_service.py`（`compute_request_hash` 内容指纹 + 幂等键） |
+| DB-10 | ✅ 已验证 | `JobEventRepository.next_seq` + `OutboxRepository`（同事务写入） |
+| DB-11 | ✅ 已验证 | `ResourceReservationRepository.usage_snapshot` / `active_job_count` |
+| API-10 | ✅ 已验证 | `routers/jobs.py` `POST /api/v1/jobs`（202 + Job ID + `idempotent_replay`） |
+| API-11 | ✅ 已验证 | `GET /api/v1/jobs`、`GET /api/v1/jobs/{id}`、`GET /api/v1/jobs/{id}/events`（游标分页） |
+| API-12（取消） | ✅ 部分 | `POST /api/v1/jobs/{id}/cancel`；重试（新 Attempt）未做 |
+| API-14 | ✅ 部分 | `GET /api/v1/quotas`；用量导出未做 |
+| SCH-04（预占原子性） | ✅ 部分 | `reserve_resources` 锁配额行 → 聚合 → 判定 → 写预占，同一事务 |
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 88 files already formatted |
+| `mypy`（strict） | Success: no issues found in 62 source files |
+| `pytest`（全量，含集成） | 122 passed |
+| `alembic downgrade 0003` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| OpenAPI 契约 | 24 个路径，已入库 `backend/openapi.json` |
+
+**实现任务提交与配额预占时发现并修复的缺陷**
+
+25. 迁移 `0004` 的 `jobs.tenant_id` / `jobs.project_id` / `resource_reservations.project_id`
+    三个外键漏了 `ON DELETE CASCADE`，与 ORM 漂移（`alembic check` 抓到）。已修迁移。
+26. 预占用例用随机 UUID 当 `job_id` → 触发 `fk_resource_reservations_job_id_jobs` 外键违约。
+    已改为先建真实任务再预占。
+27. `tenant_quotas.scope_id` 是复合主键列却允许 NULL → 插入即违约。改为 NOT NULL，
+    租户级配额用 `tenant_id` 自身充当 `scope_id`（新增 `_resolve_scope_id`）。
+28. `QuotaRepository.get` 按 `scope_id IS NULL` 查配额 → 与"租户级用 tenant_id 充当
+    scope_id"的写入规则不一致，配额视图永远取不到行（`remaining_cpu_cores` 为 None）。
+    已统一走 `_resolve_scope_id`。
+29. 提交后任务状态停在 `CREATED` 未推进到 `QUEUED` → 状态与事件流脱节。
+    改为每次迁移走乐观锁 `update_status`，`jobs.status` 与 `job_events` 永远成对出现。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -455,10 +495,12 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 
 ## 7. 下一步
 
-B1 骨架已落地并通过验证，接下来按里程碑推进：
+B1 骨架、B2 的软件模板与资源池、任务提交与配额预占均已落地并通过验证，接下来按里程碑推进：
 
-1. **B2 领域与持久化**（DB-03~12、DB-14、DB-16、DB-19、API-06~08）——补齐软件、模板、资源、任务、产物等表的模型与迁移，实现权限模型与模板查询接口。
-2. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
-3. **B4 派发与执行**——需要 HPC 运维提供集群环境；在此之前用 EXE-13 假集群推进。
+1. **B2 剩余**（DB-14、DB-16、DB-19、DB-21~24、API-25~27）——产物与计量表、课题组层级、单价簿、科研数据检索。
+2. **B4 派发与执行**（SCH-01~06、EXE-01~15）——调度选池、预占→派发事务、Executor 出站长轮询；
+   需要 HPC 运维提供集群环境，在此之前用 EXE-13 假集群推进。
+3. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+4. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
-尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未实现任何业务领域功能（当前代码只有框架与租户/项目基础表）。
+尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未实现产物与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。
