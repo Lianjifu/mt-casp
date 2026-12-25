@@ -100,6 +100,12 @@ class SchedulerConfig:
     fit_weight: float
     queue_weight: float
     data_locality_weight: float
+    #: 集群心跳超时——超时视为不健康，暂停向该集群派发
+    cluster_heartbeat_timeout_seconds: int
+    #: 连续被拒后的退避基数（秒），逐次翻倍
+    backoff_base_seconds: int
+    #: 空闲资源借用比例：软上限可临时上浮的百分比，**不突破硬配额**
+    borrow_percent: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +192,9 @@ class Settings(BaseSettings):
     scheduler_fit_weight: float = 0.35
     scheduler_queue_weight: float = 0.30
     scheduler_data_locality_weight: float = 0.20
+    scheduler_cluster_heartbeat_timeout_seconds: int = 90
+    scheduler_backoff_base_seconds: int = 10
+    scheduler_borrow_percent: int = 0
 
     # 协调器
     reconciler_interval_seconds: float = 15.0
@@ -304,6 +313,9 @@ class Settings(BaseSettings):
             fit_weight=self.scheduler_fit_weight,
             queue_weight=self.scheduler_queue_weight,
             data_locality_weight=self.scheduler_data_locality_weight,
+            cluster_heartbeat_timeout_seconds=self.scheduler_cluster_heartbeat_timeout_seconds,
+            backoff_base_seconds=self.scheduler_backoff_base_seconds,
+            borrow_percent=self.scheduler_borrow_percent,
         )
 
     @property

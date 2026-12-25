@@ -42,6 +42,12 @@ def test_retry_wait_returns_to_queue() -> None:
     assert can_transition(JobStatus.RETRY_WAIT, JobStatus.QUEUED)
 
 
+def test_queued_can_back_off_to_retry_wait() -> None:
+    """配额或资源暂时不可满足——不是终态，退避后重新排队。"""
+    assert can_transition(JobStatus.QUEUED, JobStatus.RETRY_WAIT)
+    assert can_transition(JobStatus.RETRY_WAIT, JobStatus.QUEUED)
+
+
 def test_collecting_may_fail_on_scientific_validity() -> None:
     """五层判定：结果不收敛时从 COLLECTING 直接落 FAILED，不进 SUCCEEDED。"""
     assert can_transition(JobStatus.COLLECTING, JobStatus.FAILED)

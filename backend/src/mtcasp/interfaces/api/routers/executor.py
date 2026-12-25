@@ -1,0 +1,235 @@
+"""Executor 专用接口：心跳、命令拉取与回执。
+
+**认证方式与用户接口完全不同**——Executor 不持有用户令牌，
+而是持有注册集群时签发的集群令牌（``Authorization: Bearer <token>``）。
+令牌标识"你是哪个集群"，因此一个集群的 Executor 领不到另一个集群的命令。
+
+**长轮询**：Executor 拉取命令时如果队列为空，接口会短暂等待再返回，
+让 Executor 侧的长轮询真正降低请求频率。
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Query
+from sqlalchemy.orm import Session
+
+from mtcasp.domain.executor.entities import CommandType
+from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository
+from mtcasp.infrastructure.db.dispatch_repositories import (
+    ClusterSnapshotRepository,
+    ExecutorCommandRepository,
+)
+from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.infrastructure.security.executor_token import verify_executor_token
+from mtcasp.interfaces.api.deps import DbSession
+from mtcasp.interfaces.api.errors import NotFoundError, UnauthorizedError
+from mtcasp.interfaces.api.schemas import (
+    ExecutorAckRequest,
+    ExecutorCommandList,
+    ExecutorCommandResponse,
+    ExecutorHeartbeatRequest,
+    ExecutorHeartbeatResponse,
+)
+from mtcasp.settings import get_settings
+
+router = APIRouter(prefix="/api/v1/executor", tags=["executor"])
+
+logger = get_logger(__name__)
+
+#: 长轮询的最长等待（秒）
+MAX_POLL_WAIT_SECONDS = 30
+#: 长轮询的轮询间隔（秒）
+POLL_INTERVAL_SECONDS = 1.0
+#: 命令租约时长（秒）。租约过期的命令可被重新领取。
+COMMAND_LEASE_SECONDS = 120
+
+
+def get_executor_cluster(
+    session: DbSession,
+    authorization: Annotated[str | None, Header()] = None,
+    x_cluster_id: Annotated[str | None, Header(alias="X-Cluster-Id")] = None,
+) -> uuid.UUID:
+    """校验 Executor 令牌并返回它代表的集群。
+
+    令牌与 ``X-Cluster-Id`` 必须同时匹配——只凭令牌无法确定是哪个集群，
+    只凭集群 ID 则任何人都能冒充。
+    """
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise UnauthorizedError("缺少 Executor 令牌")
+    token = authorization[7:].strip()
+    if not x_cluster_id:
+        raise UnauthorizedError("缺少集群标识")
+    try:
+        cluster_id = uuid.UUID(x_cluster_id)
+    except ValueError as exc:
+        raise UnauthorizedError("集群标识非法") from exc
+
+    cluster = ClusterRepository(session).get(cluster_id)
+    if cluster is None:
+        raise UnauthorizedError("集群不存在或令牌无效")
+    if not verify_executor_token(
+        token,
+        hashed=cluster.executor_token_hash or "",
+        secret=get_settings().api_config.jwt_secret,
+    ):
+        raise UnauthorizedError("集群不存在或令牌无效")
+    return cluster_id
+
+
+ExecutorCluster = Annotated[uuid.UUID, Depends(get_executor_cluster)]
+
+
+@router.post("/heartbeat", response_model=ExecutorHeartbeatResponse)
+def heartbeat(
+    payload: ExecutorHeartbeatRequest,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> ExecutorHeartbeatResponse:
+    """心跳与资源快照上报。
+
+    连续三次心跳缺失，平台会把集群标记为 ``SUSPECT`` 并暂停派发——
+    但**已运行的任务状态保留**，集群失联不等于任务失败。
+    """
+    now = datetime.now(UTC)
+    clusters = ClusterRepository(session)
+    cluster = clusters.get(cluster_id)
+    if cluster is None:
+        raise NotFoundError("集群不存在")
+    clusters.touch_heartbeat(cluster_id, status=payload.status, at=now)
+
+    if payload.snapshot:
+        ClusterSnapshotRepository(session).record(
+            cluster_id=cluster_id, payload=payload.snapshot, captured_at=now
+        )
+    return ExecutorHeartbeatResponse(cluster_id=cluster_id, status=payload.status, accepted_at=now)
+
+
+@router.get("/commands", response_model=ExecutorCommandList)
+def pull_commands(
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+    limit: int = Query(default=10, ge=1, le=50),
+    wait_seconds: int = Query(default=0, ge=0, le=MAX_POLL_WAIT_SECONDS),
+) -> ExecutorCommandList:
+    """拉取待执行命令（长轮询）。
+
+    命令被领取后加租约；Executor 崩溃导致租约过期时，命令可被重新领取。
+    """
+    deadline = time.monotonic() + wait_seconds
+    commands = ExecutorCommandRepository(session).claim(
+        cluster_id=cluster_id, limit=limit, lease_seconds=COMMAND_LEASE_SECONDS
+    )
+    while not commands and time.monotonic() < deadline:
+        time.sleep(POLL_INTERVAL_SECONDS)
+        session.rollback()
+        commands = ExecutorCommandRepository(session).claim(
+            cluster_id=cluster_id, limit=limit, lease_seconds=COMMAND_LEASE_SECONDS
+        )
+    session.commit()
+    return ExecutorCommandList(
+        items=[ExecutorCommandResponse.from_domain(command) for command in commands]
+    )
+
+
+@router.post("/commands/{command_id}/ack")
+def ack_command(
+    command_id: uuid.UUID,
+    payload: ExecutorAckRequest,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """命令回执。
+
+    ``DONE`` 表示执行成功；``FAILED`` 表示失败，平台据此决定是否重试。
+    重复回执是幂等的——重复 ACK 同一命令不会改变已终态的命令。
+    """
+    commands = ExecutorCommandRepository(session)
+    command = commands.get(command_id)
+    if command is None or command.cluster_id != cluster_id:
+        raise NotFoundError("命令不存在")
+    if command.is_terminal:
+        return {"id": str(command.id), "status": command.status, "idempotent": True}
+
+    result = dict(payload.result)
+    if payload.error_message:
+        result["error_message"] = payload.error_message
+    updated = commands.complete(command_id, status=payload.status, result=result)
+    if updated is None:
+        raise NotFoundError("命令不存在")
+
+    if payload.status == "DONE" and command.command_type == CommandType.SUBMIT:
+        _mark_attempt_submitted(session, command.attempt_id, result)
+    session.commit()
+    return {"id": str(updated.id), "status": updated.status, "idempotent": False}
+
+
+def _mark_attempt_submitted(
+    session: Session, attempt_id: uuid.UUID | None, result: dict[str, object]
+) -> None:
+    """提交命令成功后，把 Attempt 推进到 ``SUBMITTED``。
+
+    **业务成功 ≠ 退出码 0**——这里只表示作业已被 Slurm 接收，
+    最终成功要等采集阶段的科学有效性判定。
+
+    同时落一条提交回执——回执丢失时，
+    Executor 用 ``idempotency_token``（= attempt_id）反查 Slurm 元数据，
+    平台据此判定作业是否真的提交成功。
+    """
+    if attempt_id is None:
+        return
+    from mtcasp.domain.enums import ActorType, AttemptStatus, JobStatus
+    from mtcasp.infrastructure.db.dispatch_repositories import SubmitReceiptRepository
+    from mtcasp.infrastructure.db.job_repositories import JobEventRepository
+
+    external_job_id = str(result.get("external_job_id") or "")
+    SubmitReceiptRepository(session).upsert(
+        attempt_id=attempt_id,
+        idempotency_token=str(attempt_id),
+        external_job_id=external_job_id or None,
+        sbatch_stdout=str(result.get("sbatch_stdout") or "")[:1024] or None,
+        submitted_at=datetime.now(UTC),
+    )
+
+    attempts = JobRepository(session)
+    attempt = attempts.get_attempt(attempt_id)
+    if attempt is None or attempt.status != AttemptStatus.PREPARING:
+        return
+
+    external_job_id = str(result.get("external_job_id") or "")
+    attempts.update_attempt_status(
+        attempt_id=attempt_id,
+        expected_version=attempt.version,
+        status=AttemptStatus.SUBMITTED,
+        external_job_id=external_job_id or None,
+        submit_receipt=dict(result),
+    )
+
+    job = attempts.get_any(attempt.job_id)
+    if job is None or job.status != JobStatus.DISPATCHING:
+        return
+    updated = attempts.update_status(
+        tenant_id=job.tenant_id,
+        job_id=job.id,
+        expected_version=job.version,
+        status=JobStatus.SUBMITTED,
+        started_at=datetime.now(UTC),
+    )
+    events = JobEventRepository(session)
+    seq = events.next_seq(job.id)
+    events.append(
+        job_id=job.id,
+        seq=seq,
+        to_status=JobStatus.SUBMITTED,
+        from_status=JobStatus.DISPATCHING,
+        attempt_id=attempt_id,
+        actor_type=ActorType.EXECUTOR,
+        message=f"作业已提交: {external_job_id}",
+        payload={"external_job_id": external_job_id},
+    )
+    logger.info("attempt_submitted", job_id=str(updated.id), attempt_id=str(attempt_id))

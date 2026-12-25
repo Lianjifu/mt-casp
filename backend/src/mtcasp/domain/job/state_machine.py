@@ -42,7 +42,15 @@ ACTIVE_JOB_STATUSES: frozenset[JobStatus] = frozenset(
 TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     JobStatus.CREATED: frozenset({JobStatus.VALIDATING, JobStatus.REJECTED, JobStatus.CANCELLED}),
     JobStatus.VALIDATING: frozenset({JobStatus.QUEUED, JobStatus.REJECTED, JobStatus.CANCELLED}),
-    JobStatus.QUEUED: frozenset({JobStatus.DISPATCHING, JobStatus.REJECTED, JobStatus.CANCELLED}),
+    JobStatus.QUEUED: frozenset(
+        {
+            JobStatus.DISPATCHING,
+            JobStatus.REJECTED,
+            JobStatus.CANCELLED,
+            # 配额或资源暂时不可满足——不是终态，退避后重新排队
+            JobStatus.RETRY_WAIT,
+        }
+    ),
     JobStatus.DISPATCHING: frozenset(
         {
             JobStatus.SUBMITTED,

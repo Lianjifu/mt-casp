@@ -22,6 +22,8 @@ class Cluster:
     workspace_root: str = "/workspace"
     storage_mounts: list[str] = field(default_factory=list)
     last_heartbeat_at: datetime | None = None
+    #: Executor 令牌哈希（只存哈希，明文只在签发时返回一次）
+    executor_token_hash: str | None = None
     version: int = 1
     created_at: datetime | None = None
 

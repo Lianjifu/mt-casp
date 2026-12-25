@@ -266,12 +266,35 @@ class ClusterRepository:
         flush_or_duplicate(self._session, duplicate_message=f"集群标识已存在: {slug}")
         return _to_cluster(model)
 
-    def touch_heartbeat(self, cluster_id: uuid.UUID, at: datetime | None = None) -> None:
-        """记录心跳时间。"""
+    def touch_heartbeat(
+        self, cluster_id: uuid.UUID, *, status: str | None = None, at: datetime | None = None
+    ) -> None:
+        """记录心跳时间，可同时更新集群健康状态。"""
         model = self._session.get(ClusterModel, cluster_id)
         if model is None:
             return
         model.last_heartbeat_at = at or datetime.now(UTC)
+        if status is not None:
+            model.status = status
+        self._session.flush()
+
+    def set_executor_token(self, cluster_id: uuid.UUID, hashed: str) -> None:
+        """设置 Executor 令牌哈希。"""
+        model = self._session.get(ClusterModel, cluster_id)
+        if model is None:
+            return
+        model.executor_token_hash = hashed
+        self._session.flush()
+
+    def set_status(self, cluster_id: uuid.UUID, status: str) -> None:
+        """设置集群健康状态。
+
+        协调器据此把失联集群标记为 ``SUSPECT`` 并暂停派发。
+        """
+        model = self._session.get(ClusterModel, cluster_id)
+        if model is None:
+            return
+        model.status = status
         self._session.flush()
 
 
@@ -435,6 +458,7 @@ def _to_cluster(model: ClusterModel) -> Cluster:
         workspace_root=model.workspace_root,
         storage_mounts=list(model.storage_mounts or []),
         last_heartbeat_at=model.last_heartbeat_at,
+        executor_token_hash=model.executor_token_hash,
         version=model.version,
         created_at=model.created_at,
     )

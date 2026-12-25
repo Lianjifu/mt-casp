@@ -15,7 +15,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from mtcasp.domain.enums import ActorType, JobStatus
+from mtcasp.domain.enums import ActorType, AttemptStatus, JobStatus
 from mtcasp.domain.errors import NotFoundError
 from mtcasp.domain.job.entities import Job, JobAttempt, JobEvent
 from mtcasp.domain.resource.quota import QuotaUsage, ResourceReservation, TenantQuota
@@ -96,6 +96,93 @@ class JobRepository:
         stmt = stmt.order_by(JobModel.created_at, JobModel.id).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_job(model) for model in models]
+
+    def claim_queued(self, *, limit: int = 32, now: datetime | None = None) -> list[Job]:
+        """领取待调度任务（``FOR UPDATE SKIP LOCKED``）。
+
+        多个调度实例并发领取时互不冲突，同一个任务只会被一个实例拿到。
+        ``now`` 用于退避判定——默认取数据库当前时间，
+        传值则按该时刻判定，便于测试模拟时间推进。
+        """
+        eligible = now if now is not None else func.now()
+        stmt: Select[Any] = (
+            select(JobModel)
+            .where(JobModel.status == JobStatus.QUEUED.value)
+            .where((JobModel.next_eligible_at.is_(None)) | (JobModel.next_eligible_at <= eligible))
+            .order_by(JobModel.priority.desc(), JobModel.queued_at.asc())
+            .with_for_update(skip_locked=True)
+            .limit(limit)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_job(model) for model in models]
+
+    def get_any(self, job_id: uuid.UUID) -> Job | None:
+        """按 ID 取任务，不限租户。
+
+        **仅供内部流程使用**（Executor 回执、Reconciler）——
+        这些路径已经持有可信的身份，不来自用户请求。
+        对外接口必须用 ``get``，那个方法强制租户作用域。
+        """
+        model = self._session.get(JobModel, job_id)
+        return _to_job(model) if model else None
+
+    def get_attempt(self, attempt_id: uuid.UUID) -> JobAttempt | None:
+        """按 ID 取执行尝试。"""
+        model = self._session.get(JobAttemptModel, attempt_id)
+        return _to_attempt(model) if model else None
+
+    def update_attempt_status(
+        self,
+        *,
+        attempt_id: uuid.UUID,
+        expected_version: int,
+        status: AttemptStatus,
+        external_job_id: str | None = None,
+        exit_code: int | None = None,
+        failure_category: str | None = None,
+        failure_detail: dict[str, Any] | None = None,
+        submit_receipt: dict[str, Any] | None = None,
+        submitted_at: datetime | None = None,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+    ) -> JobAttempt:
+        """乐观锁更新尝试状态。"""
+        from sqlalchemy import update
+
+        from mtcasp.domain.errors import ConcurrentModificationError
+
+        values: dict[str, Any] = {"status": status.value, "version": expected_version + 1}
+        if external_job_id is not None:
+            values["external_job_id"] = external_job_id
+        if exit_code is not None:
+            values["exit_code"] = exit_code
+        if failure_category is not None:
+            values["failure_category"] = failure_category
+        if failure_detail is not None:
+            values["failure_detail"] = failure_detail
+        if submit_receipt is not None:
+            values["submit_receipt"] = submit_receipt
+        if submitted_at is not None:
+            values["submitted_at"] = submitted_at
+        if started_at is not None:
+            values["started_at"] = started_at
+        if finished_at is not None:
+            values["finished_at"] = finished_at
+
+        stmt = (
+            update(JobAttemptModel)
+            .where(JobAttemptModel.id == attempt_id)
+            .where(JobAttemptModel.version == expected_version)
+            .values(**values)
+        )
+        result = self._session.execute(stmt)
+        if cast("CursorResult[Any]", result).rowcount == 0:
+            raise ConcurrentModificationError("尝试记录已被他人修改，请重试")
+        self._session.flush()
+        attempt = self.get_attempt(attempt_id)
+        if attempt is None:
+            raise NotFoundError("执行尝试不存在")
+        return attempt
 
     def update_status(
         self,
@@ -520,6 +607,8 @@ def _to_job(model: JobModel) -> Job:
         queued_at=model.queued_at,
         started_at=model.started_at,
         finished_at=model.finished_at,
+        next_eligible_at=model.next_eligible_at,
+        skip_count=model.skip_count,
         created_at=model.created_at,
         updated_at=model.updated_at,
     )

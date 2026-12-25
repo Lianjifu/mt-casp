@@ -308,6 +308,8 @@ class Cluster(Base, TimestampMixin):
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Executor 访问凭据的哈希。空表示尚未签发。
+    executor_token_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     pools: Mapped[list[ResourcePool]] = relationship(
@@ -404,6 +406,12 @@ class Job(Base, TimestampMixin):
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: 再次参与调度的最早时刻。被配额或资源拒掉后退避重试。
+    next_eligible_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: 连续被拒次数。达到上限后任务进入 RETRY_WAIT。
+    skip_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_jobs_tenant_id"),)
 
@@ -523,6 +531,92 @@ class ResourceReservation(Base):
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class DispatchRecord(Base):
+    """派发记录。一次派发一行，用于幂等判定与事后追溯。"""
+
+    __tablename__ = "dispatch_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    cluster_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), nullable=False
+    )
+    pool_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("resource_pools.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("attempt_id", name="uq_dispatch_records_attempt_id"),)
+
+
+class ExecutorCommand(Base):
+    """平台下发给 Executor 的命令。
+
+    **Executor 出站拉取**（ADR-1）：平台不主动连集群，
+    命令落库后由 Executor 长轮询取走，集群无需开放入站端口。
+    """
+
+    __tablename__ = "executor_commands"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    cluster_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), nullable=False
+    )
+    command_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SubmitReceipt(Base):
+    """Executor 侧的提交回执。
+
+    回执丢失时 Executor 用 ``idempotency_token``（= attempt_id）反查，
+    平台据此判定作业是否真的提交成功。
+    """
+
+    __tablename__ = "submit_receipts"
+
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), primary_key=True
+    )
+    external_job_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sbatch_stdout: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    idempotency_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -565,3 +659,10 @@ Index(
 )
 Index("ix_resource_reservations_job_id", ResourceReservation.job_id)
 Index("ix_outbox_events_status_available_at", OutboxEvent.status, OutboxEvent.available_at)
+Index("ix_dispatch_records_job_id", DispatchRecord.job_id)
+Index(
+    "ix_executor_commands_cluster_status",
+    ExecutorCommand.cluster_id,
+    ExecutorCommand.status,
+    ExecutorCommand.available_at,
+)

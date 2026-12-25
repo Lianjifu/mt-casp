@@ -1956,6 +1956,84 @@
         }
       }
     },
+    "/api/v1/admin/clusters/{cluster_id}/executor-token": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Issue Executor Token",
+        "description": "签发（并重置）集群的 Executor 令牌。\n\n**令牌只在这里返回一次**——平台只存哈希。\n重新签发会让旧令牌立即失效。",
+        "operationId": "issue_executor_token_api_v1_admin_clusters__cluster_id__executor_token_post",
+        "parameters": [
+          {
+            "name": "cluster_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Cluster Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Issue Executor Token Api V1 Admin Clusters  Cluster Id  Executor Token Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/clusters/{cluster_id}/pools": {
       "post": {
         "tags": [
@@ -2025,6 +2103,260 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResourcePoolResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/executor/heartbeat": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Heartbeat",
+        "description": "心跳与资源快照上报。\n\n连续三次心跳缺失，平台会把集群标记为 ``SUSPECT`` 并暂停派发——\n但**已运行的任务状态保留**，集群失联不等于任务失败。",
+        "operationId": "heartbeat_api_v1_executor_heartbeat_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorHeartbeatResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/executor/commands": {
+      "get": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Pull Commands",
+        "description": "拉取待执行命令（长轮询）。\n\n命令被领取后加租约；Executor 崩溃导致租约过期时，命令可被重新领取。",
+        "operationId": "pull_commands_api_v1_executor_commands_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 0,
+              "default": 0,
+              "title": "Wait Seconds"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorCommandList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/executor/commands/{command_id}/ack": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Ack Command",
+        "description": "命令回执。\n\n``DONE`` 表示执行成功；``FAILED`` 表示失败，平台据此决定是否重试。\n重复回执是幂等的——重复 ACK 同一命令不会改变已终态的命令。",
+        "operationId": "ack_command_api_v1_executor_commands__command_id__ack_post",
+        "parameters": [
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Command Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ack Command Api V1 Executor Commands  Command Id  Ack Post"
                 }
               }
             }
@@ -2311,6 +2643,160 @@
         ],
         "title": "CurrentUserResponse",
         "description": "``/api/v1/auth/me`` 响应。\n\n能力集合由后端下发，前端不硬编码角色规则。"
+      },
+      "ExecutorAckRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "pattern": "^(DONE|FAILED)$",
+            "title": "Status",
+            "default": "DONE"
+          },
+          "result": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          }
+        },
+        "type": "object",
+        "title": "ExecutorAckRequest",
+        "description": "命令回执。"
+      },
+      "ExecutorCommandList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutorCommandResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ExecutorCommandList",
+        "description": "命令列表（长轮询结果）。"
+      },
+      "ExecutorCommandResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "command_type": {
+            "type": "string",
+            "title": "Command Type"
+          },
+          "attempt_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "lease_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Until"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "command_type"
+        ],
+        "title": "ExecutorCommandResponse",
+        "description": "下发给 Executor 的命令。"
+      },
+      "ExecutorHeartbeatRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "pattern": "^(HEALTHY|SUSPECT|DOWN)$",
+            "title": "Status",
+            "default": "HEALTHY"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Snapshot"
+          }
+        },
+        "type": "object",
+        "title": "ExecutorHeartbeatRequest",
+        "description": "心跳与资源快照。"
+      },
+      "ExecutorHeartbeatResponse": {
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Cluster Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Accepted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cluster_id",
+          "status",
+          "accepted_at"
+        ],
+        "title": "ExecutorHeartbeatResponse",
+        "description": "心跳响应。"
       },
       "HTTPValidationError": {
         "properties": {

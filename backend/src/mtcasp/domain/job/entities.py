@@ -43,6 +43,10 @@ class Job:
     queued_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: 再次参与调度的最早时刻。被配额或资源拒掉后退避重试。
+    next_eligible_at: datetime | None = None
+    #: 连续被拒次数。达到上限后任务进入 RETRY_WAIT。
+    skip_count: int = 0
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

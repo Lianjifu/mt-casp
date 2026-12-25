@@ -485,6 +485,53 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 29. 提交后任务状态停在 `CREATED` 未推进到 `QUEUED` → 状态与事件流脱节。
     改为每次迁移走乐观锁 `update_status`，`jobs.status` 与 `job_events` 永远成对出现。
 
+### B4 调度与派发：核心已完成并通过验证
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| SCH-01 | ✅ 已验证 | `JobRepository.claim_queued`（`FOR UPDATE SKIP LOCKED`）+ `application/scheduler_service.py` |
+| SCH-02 | ✅ 已验证 | `domain/scheduling/policy.py` `filter_candidates`（六项硬过滤，各有单测） |
+| SCH-03 | ✅ 已验证 | `domain/scheduling/policy.py` `score_candidate` / `select_best`（纯函数，权重可配） |
+| SCH-04 | ✅ 已验证 | `quota_service.reserve_resources`（锁配额行 → 聚合 → 判定 → 写预占，同一事务） |
+| SCH-05 | ✅ 部分 | `application/scheduler_policy.py`（令牌桶 + 老化 + 有限跳过）；令牌桶状态未落库 |
+| SCH-06 | ✅ 已验证 | `application/dispatch_service.py` `dispatch_job`（Attempt + 预占 + 命令 + Outbox 同事务） |
+| SCH-13 | ✅ 已验证 | `settings.py` 调度参数（周期、批量、权重、退避、借用比例） |
+| API-16 | ✅ 部分 | `routers/executor.py` 命令拉取（长轮询 + 租约）与回执 |
+| API-17 | ✅ 部分 | `routers/executor.py` 心跳与资源快照；产物回传未做 |
+| REC-04 | ⏳ 未开始 | 平台 ↔ Executor 对账（属 B5） |
+| EXE-01~15 | ⏳ 未开始 | Cluster Executor 客户端与 Slurm 接入 |
+
+**新增表**（迁移 `0005_dispatch_and_commands`）：`dispatch_records`、
+`executor_commands`、`submit_receipts`；`clusters.executor_token_hash`、
+`jobs.next_eligible_at`、`jobs.skip_count`。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 100 files already formatted |
+| `mypy`（strict） | Success: no issues found in 73 source files |
+| `pytest`（全量，含集成） | 168 passed |
+| `alembic downgrade 0004` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| OpenAPI 契约 | 28 个路径，已入库 `backend/openapi.json` |
+
+**实现调度派发时发现并修复的缺陷**
+
+30. 退避记录随事务回滚一起丢掉 → 任务无限重试。
+    退避是**有意的**状态变更，调度循环对"退避"与"派发失败"分别提交/回滚。
+31. 退避时只写了事件没改任务状态 → 状态与事件流脱节。
+    已改为状态与事件成对出现，并给状态机补上 `QUEUED → RETRY_WAIT` 迁移。
+32. 没有可用资源池时不退避 → 每 2 秒重试一次，白烧 CPU。
+    已改为同样退避，连续失败达上限进入 `RETRY_WAIT`。
+33. 退避判定用数据库当前时间 → 测试无法模拟时间推进。
+    `claim_queued` 改为可传入判定时刻。
+34. 配额判定在派发路径与 `quota_service` 各写一份 → 两处规则可能漂移。
+    已把借用比例并入 `reserve_resources`，派发路径不再重复判定。
+35. 集群令牌原先只有一个全局配置 → 任何 Executor 都能领走任意集群的命令。
+    改为每集群一个令牌（只存哈希），且要求令牌与 `X-Cluster-Id` 同时匹配。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -495,12 +542,15 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 
 ## 7. 下一步
 
-B1 骨架、B2 的软件模板与资源池、任务提交与配额预占均已落地并通过验证，接下来按里程碑推进：
+B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，以及 B4 的调度派发核心均已落地并通过验证，接下来按里程碑推进：
 
-1. **B2 剩余**（DB-14、DB-16、DB-19、DB-21~24、API-25~27）——产物与计量表、课题组层级、单价簿、科研数据检索。
-2. **B4 派发与执行**（SCH-01~06、EXE-01~15）——调度选池、预占→派发事务、Executor 出站长轮询；
-   需要 HPC 运维提供集群环境，在此之前用 EXE-13 假集群推进。
-3. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
-4. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
+1. **B4 剩余**（EXE-01~15）——Cluster Executor 客户端：Slurm 适配器（sbatch 渲染与转义、
+   状态映射、队列采集）、工作目录规范、假 Slurm 集群替身；不依赖真实集群，可先在假集群上跑通。
+2. **B5 恢复与一致性**（REC-01~12）——Outbox 发布器、平台 ↔ Executor 对账、预占泄漏回收、
+   状态事件流一致性校验。
+3. **B2 剩余**（DB-14、DB-16、DB-19、DB-21~24、API-25~27）——产物与计量表、课题组层级、单价簿、科研数据检索。
+4. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+5. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
-尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未实现产物与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。
+尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、Cluster Executor 客户端尚未开工、
+未实现产物与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。

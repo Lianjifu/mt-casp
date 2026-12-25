@@ -78,7 +78,12 @@ def get_quota_usage(session: Session, *, tenant_id: uuid.UUID) -> QuotaUsage:
     return build_quota_usage(quota, usage, active_jobs)
 
 
-def reserve_resources(session: Session, request: ReservationRequest) -> ResourceReservation:
+def reserve_resources(
+    session: Session,
+    request: ReservationRequest,
+    *,
+    borrow_percent: int = 0,
+) -> ResourceReservation:
     """原子预占资源。
 
     顺序很重要：
@@ -86,6 +91,9 @@ def reserve_resources(session: Session, request: ReservationRequest) -> Resource
     2. 聚合当前已占用；
     3. 逐维度判定，任一超限即抛 ``QuotaExceededError``（事务由调用方回滚）；
     4. 写预占记录。
+
+    ``borrow_percent`` 只放宽并发上限（空闲资源可借用），
+    **不突破硬配额**——资源维度仍按上限判定。
 
     **必须在同一事务内调用**——锁只在事务内有效。
     """
@@ -96,11 +104,15 @@ def reserve_resources(session: Session, request: ReservationRequest) -> Resource
     usage = reservations.usage_snapshot(request.tenant_id)
     active_jobs = reservations.active_job_count(request.tenant_id)
 
-    if quota.max_concurrent_jobs and active_jobs + 1 > quota.max_concurrent_jobs:
+    concurrent_limit = quota.max_concurrent_jobs
+    if borrow_percent and concurrent_limit:
+        concurrent_limit = concurrent_limit + concurrent_limit * borrow_percent // 100
+
+    if concurrent_limit and active_jobs + 1 > concurrent_limit:
         raise QuotaExceededError(
-            f"并发任务数已达上限 ({quota.max_concurrent_jobs})",
+            f"并发任务数已达上限 ({concurrent_limit})",
             dimension="concurrent_jobs",
-            limit=quota.max_concurrent_jobs,
+            limit=concurrent_limit,
             used=active_jobs,
             requested=1,
         )

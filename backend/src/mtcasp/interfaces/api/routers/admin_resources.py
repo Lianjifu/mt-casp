@@ -15,9 +15,14 @@ from mtcasp.domain.enums import ResourcePoolType
 from mtcasp.domain.errors import DuplicateError
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository, ResourcePoolRepository
+from mtcasp.infrastructure.security.executor_token import (
+    generate_executor_token,
+    hash_executor_token,
+)
 from mtcasp.interfaces.api.deps import DbSession, TenantCtx, require_capability
 from mtcasp.interfaces.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from mtcasp.interfaces.api.schemas import ResourcePoolResponse
+from mtcasp.settings import get_settings
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -102,6 +107,27 @@ def list_clusters(
         }
         for cluster in clusters
     ]
+
+
+@router.post("/clusters/{cluster_id}/executor-token")
+def issue_executor_token(
+    cluster_id: uuid.UUID,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.CLUSTER_MANAGE))],
+) -> dict[str, object]:
+    """签发（并重置）集群的 Executor 令牌。
+
+    **令牌只在这里返回一次**——平台只存哈希。
+    重新签发会让旧令牌立即失效。
+    """
+    repositories = ClusterRepository(session)
+    cluster = repositories.get(cluster_id)
+    if cluster is None:
+        raise NotFoundError("集群不存在")
+    token = generate_executor_token()
+    hashed = hash_executor_token(token, secret=get_settings().api_config.jwt_secret)
+    repositories.set_executor_token(cluster_id, hashed)
+    return {"cluster_id": str(cluster_id), "executor_token": token}
 
 
 @router.post(

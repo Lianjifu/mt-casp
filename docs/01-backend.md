@@ -661,6 +661,7 @@ CREATE TABLE executor_commands (
   cluster_id    uuid NOT NULL REFERENCES clusters(id),
   command_type  text NOT NULL,        -- PREPARE|SUBMIT|CANCEL|COLLECT|SYNC
   attempt_id    uuid REFERENCES job_attempts(id),
+  job_id        uuid REFERENCES jobs(id),
   payload       jsonb NOT NULL,
   status        text NOT NULL DEFAULT 'PENDING', -- PENDING|ACKED|DONE|FAILED
   result        jsonb,
@@ -680,7 +681,23 @@ CREATE TABLE submit_receipts (
   idempotency_token text NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- 派发记录：一次派发一行，attempt_id 唯一（派发幂等的判定依据）
+CREATE TABLE dispatch_records (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id        uuid NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  attempt_id    uuid NOT NULL REFERENCES job_attempts(id) ON DELETE CASCADE,
+  tenant_id     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  cluster_id    uuid NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
+  pool_id       uuid NOT NULL REFERENCES resource_pools(id) ON DELETE CASCADE,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (attempt_id)
+);
 ```
+
+**退避字段**：`jobs.next_eligible_at`（再次参与调度的最早时刻）与
+`jobs.skip_count`（连续被拒次数）——配额不足或没有可用集群时写入，
+连续被拒达 `max_skip` 后任务切到 `RETRY_WAIT`。
 
 **幂等键规则**：`idempotency_key` 在租户内唯一。重复请求：
 - `request_hash` 相同 → 返回原 Job（HTTP 200 + 原 id）；
@@ -935,6 +952,13 @@ POST   /api/v1/executor/attempts/{id}/logs     日志/结果回传（先传对�
 POST   /api/v1/executor/artifacts/upload-url   申请预签名上传 URL
 ```
 
+**Executor 认证**：每个集群一个令牌，注册集群时签发（`POST /api/v1/admin/clusters/{id}/executor-token`），
+**只展示一次**，平台只存 HMAC-SHA256 哈希。请求需同时带
+`Authorization: Bearer <token>` 与 `X-Cluster-Id`——只凭令牌无法确定是哪个集群，
+只凭集群 ID 则任何人都能冒充，两者必须匹配。
+
+**已实现**：心跳与快照、命令拉取（带租约）、命令回执。`attempts/*` 与产物回传属 B5 范围。
+
 ---
 
 ## 5. 调度器（apps/scheduler）
@@ -947,14 +971,16 @@ POST   /api/v1/executor/artifacts/upload-url   申请预签名上传 URL
         ORDER BY priority DESC, queued_at ASC
         FOR UPDATE SKIP LOCKED LIMIT 32
      → 拿到候选（多实例并发不冲突）
-  2. 对每个候选：
-       a. 硬性过滤 → 无可用集群则回写 REJECTED/或退回 QUEUED 并退避
+     → 同时把退避到期的 RETRY_WAIT 任务放回队列
+  2. 公平排序（令牌份额 + 老化）
+  3. 对每个候选（**每个任务一个事务**）：
+       a. 硬性过滤 → 无可用集群则退回 QUEUED 并退避（连续失败达上限 → RETRY_WAIT）
        b. 候选集群评分 → 选最高分
        c. 事务 B（原子）：再次锁 job → 检查配额 → 写 resource_reservations(HELD)
           → 建 job_attempts(PREPARING) → job.status=DISPATCHING
           → 写 dispatch_records + executor_commands(SUBMIT)
           → 写 outbox_event → 提交
-  3. 事务 C：Outbox 发布器扫描 PENDING → 发到 RabbitMQ → 标 PUBLISHED
+  4. 事务 C：Outbox 发布器扫描 PENDING → 发到 RabbitMQ → 标 PUBLISHED
 ```
 
 **关键约束**：配额检查与预占必须在**同一事务**内（`SELECT ... FOR UPDATE` 锁住 `tenant_quotas` 行 + `resource_reservations` 聚合），否则多实例会超卖。实现方式：
@@ -966,14 +992,27 @@ SELECT coalesce(sum(cpu_cores),0) FROM resource_reservations
 -- 与 quota.max_cpu_cores 比较，超限则整笔回滚并把 job 退回 QUEUED（记录 next_eligible_at）
 ```
 
+**退避语义**：配额不足或没有可用集群**不是终态**——任务退回 `QUEUED`，
+写 `next_eligible_at` 与 `skip_count`，连续被拒达 `max_skip`（默认 3）次后进入
+`RETRY_WAIT`，退避到期再放回队列并清零计数。退避期间任务不会被反复领取，
+避免一个永远派不出去的任务每 2 秒争抢一次。
+
+**退避记录必须提交**：它是**有意的**状态变更，与"派发失败回滚"不同——
+回滚会把退避信息一起丢掉，任务就会无限重试。
+
 ### 5.2 硬性过滤（任一不满足即淘汰）
 
 1. 集群健康：`clusters.status = 'HEALTHY'` 且 `last_heartbeat_at` 在 90s 内。
 2. 租户授权：资源池 `tenant_allowlist` 含该租户或为空。
 3. 软件可用：该 `application_version` 在该集群的 `module_name` / `container_image` 已就绪（由 Executor 上报的 `software_availability` 判断）。
+   **没有快照时视为不可用**——不知道就不派过去，避免把任务投到跑不起来的集群。
 4. 资源规格：请求落在 `resource_bounds` 与资源池容量之内。
 5. 许可：`license_type = COMMERCIAL` 的软件需要租户有有效授权（`tenant_software_grants`）。
 6. 数据驻留：模板声明 `data_residency` 约束时，只选满足的集群。
+   约束写在模板 `spec.data_residency`（允许区域列表），集群的区域由 `storage_mounts`
+   里带 `region` 字段的挂载点给出。
+
+过滤结果会带上淘汰原因统计，便于观测调度瓶颈（是健康问题还是授权问题）。
 
 ### 5.3 集群评分
 
@@ -982,17 +1021,25 @@ score = w_pool * pool_weight_norm
       + w_fit * resource_fit        -- 请求/池容量 的匹配度（过小浪费、过大不可调度）
       + w_queue * (1 - queue_pressure)  -- 由 Executor 上报的队列长度归一化
       + w_data * data_locality        -- 输入文件所在区域与集群一致则满分
-      - w_penalty * penalty(节点数/特殊约束)
 ```
 
 权重为配置项，默认 `w_fit=0.35, w_queue=0.30, w_data=0.20, w_pool=0.15`。评分只在候选集合内使用，不做全局最优。
+
+匹配度取 CPU 与内存两个维度"请求占池容量的比例"的均值——**池越大、请求越占满池，匹配度越高**；
+容量未登记的维度按中性 0.5 计。过大装不下的请求已在硬过滤里排除。
+
+同分时按集群 ID 再按池 ID 排序，保证结果稳定可复现——否则多实例调度会在同分候选之间来回摇摆。
 
 ### 5.4 公平性
 
 - 每个租户维护 `dispatch_tokens`（令牌桶，按租户权重分配），调度器按 `tokens / 需求` 排序取任务，防止单租户独占队列。
 - 老化：`effective_priority = priority + floor(waiting_seconds / aging_interval)`（默认 interval=300s），避免大任务饥饿。
 - 允许有限跳过（`max_skip = 3`）：连续 3 次因配额/资源被拒后，向下顺延取下一个候选；仍不可行则 job 进入 `RETRY_WAIT` 并延后重试。
-- 空闲资源可借用，但**不得突破硬配额**（软上限可临时上浮 ≤10%，在 `tenant_quotas.borrow_percent` 配置）。
+- 空闲资源可借用，但**不得突破硬配额**（软上限可临时上浮 ≤10%，在 `scheduler_borrow_percent` 配置）。
+
+**单实例期的令牌近似**：令牌桶状态跨进程持久化需要独立表；单实例部署下用租户的
+剩余并发额度近似——租户额度越多份额越高，效果与令牌桶一致。令牌桶的领域模型
+（补充、消耗、排序）已按独立状态实现，多实例部署时只需把状态换成落库。
 
 ### 5.5 幂等与恢复
 

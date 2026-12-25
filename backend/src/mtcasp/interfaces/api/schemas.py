@@ -17,6 +17,7 @@ from mtcasp.domain.application.entities import (
     TemplateVersion,
 )
 from mtcasp.domain.application.validation import ValidationResult
+from mtcasp.domain.executor.entities import ExecutorCommand
 from mtcasp.domain.job.entities import Job, JobEvent
 from mtcasp.domain.resource.entities import ResourcePool
 from mtcasp.domain.resource.quota import QuotaUsage
@@ -425,3 +426,56 @@ class QuotaResponse(BaseModel):
             remaining_gpu_count=usage.remaining_gpu_count,
             remaining_concurrent_jobs=usage.remaining_concurrent_jobs,
         )
+
+
+class ExecutorCommandResponse(BaseModel):
+    """下发给 Executor 的命令。"""
+
+    id: uuid.UUID
+    command_type: str
+    attempt_id: uuid.UUID | None = None
+    job_id: uuid.UUID | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    lease_until: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, command: ExecutorCommand) -> ExecutorCommandResponse:
+        return cls(
+            id=command.id,
+            command_type=command.command_type,
+            attempt_id=command.attempt_id,
+            job_id=command.job_id,
+            payload=dict(command.payload or {}),
+            lease_until=command.lease_until,
+        )
+
+
+class ExecutorCommandList(BaseModel):
+    """命令列表（长轮询结果）。"""
+
+    items: list[ExecutorCommandResponse] = Field(default_factory=list)
+    #: 空列表表示当前没有待执行命令
+    has_more: bool = False
+
+
+class ExecutorAckRequest(BaseModel):
+    """命令回执。"""
+
+    status: str = Field(default="DONE", pattern="^(DONE|FAILED)$")
+    result: dict[str, Any] = Field(default_factory=dict)
+    error_message: str | None = Field(default=None, max_length=1024)
+
+
+class ExecutorHeartbeatRequest(BaseModel):
+    """心跳与资源快照。"""
+
+    status: str = Field(default="HEALTHY", pattern="^(HEALTHY|SUSPECT|DOWN)$")
+    snapshot: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutorHeartbeatResponse(BaseModel):
+    """心跳响应。"""
+
+    cluster_id: uuid.UUID
+    status: str
+    accepted_at: datetime
