@@ -151,18 +151,76 @@ CREATE TABLE project_members (
 );
 ```
 
+**课题组层级**：租户 → 课题组 → 项目 三层。
+
+- **课题组（`groups`）是组织与授权维度，不是数据隔离边界**。数据的物理与逻辑边界仍然是项目（`project_id`），
+  所有任务、文件、计量都挂在项目下，跨课题组的数据可见性通过显式授权实现，而不是通过改变归属。
+- 项目归属一个课题组（`projects.group_id`，可空表示租户直管项目）。
+- 课题组组长对本组全部项目拥有 `PROJECT_ADMIN` 等效权限；组内成员默认对本组项目只读。
+- 一个项目可被多个课题组共享访问（`project_group_access`），用于跨组合作；
+  共享只授到项目粒度，不打通文件直传权限——文件仍需按 `artifacts` 的授权单独放行。
+
+```sql
+CREATE TABLE groups (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id),
+  slug          text NOT NULL,
+  name          text NOT NULL,
+  leader_user_id uuid REFERENCES users(id),
+  status        text NOT NULL DEFAULT 'ACTIVE',
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, slug)
+);
+
+CREATE TABLE group_members (
+  group_id      uuid NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id       uuid NOT NULL REFERENCES users(id),
+  role          text NOT NULL,        -- LEADER | MEMBER
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (group_id, user_id)
+);
+
+-- 跨课题组共享项目（显式授权，默认只读）
+CREATE TABLE project_group_access (
+  project_id    uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  group_id      uuid NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  permission    text NOT NULL,        -- VIEW | WRITE
+  granted_by    uuid REFERENCES users(id),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, group_id)
+);
+
+ALTER TABLE projects ADD COLUMN group_id uuid REFERENCES groups(id);
+CREATE INDEX ON projects (group_id);
+```
+
 角色矩阵（后端 `domain/tenant/rbac.py` 中以常量表固化，前端同表镜像）：
 
 | 角色 | 作用域 | 能力 |
 | --- | --- | --- |
 | PLATFORM_ADMIN | 全局 | 租户/集群/模板/配额管理；科研数据需 `admin_data_grants` |
-| TENANT_ADMIN | 租户 | 项目管理、成员、配额申请、软件授权、用量 |
+| TENANT_ADMIN | 租户 | 课题组与项目管理、成员、配额申请、软件授权、用量 |
+| GROUP_LEADER | 课题组 | 本组全部项目的管理、成员、模板可见性 |
 | PROJECT_ADMIN | 项目 | 项目内任务/批次/文件管理、模板可见性 |
 | RESEARCHER | 项目 | 提交/取消/重试任务、创建批次、下载授权文件 |
 | AUDITOR | 租户 | 只读 + 审计日志 |
 | VIEWER | 项目 | 只读 |
 | SERVICE_CLIENT | 服务 | 机器对机器调用（AI 编排客户端等），凭据独立签发，不继承任何租户管理员权限 |
 | EXECUTOR | 服务 | Cluster Executor 接入，仅可访问 `/api/v1/executor/*`，凭据绑定集群并可轮换 |
+
+**权限求值顺序**（任一命中即通过，取并集）：
+
+```
+平台管理员（需 data_grant）
+  → 租户管理员
+    → 课题组组长（本组全部项目）
+      → 课题组成员（本组项目只读）
+        → 项目成员（按 project_members.role）
+          → 跨组共享授权（按 project_group_access.permission）
+```
+
+判定实现为纯函数 `resolve_permission(ctx) -> set[Capability]`，输入租户上下文与资源归属，
+输出能力集合；**每次访问都重新求值，不缓存跨请求的能力结论**，避免撤权后旧权限残留。
 
 ### 2.2 软件与模板
 
@@ -440,13 +498,53 @@ CREATE TABLE artifacts (
   content_type  text,
   size_bytes    bigint NOT NULL,
   checksum_sha256 text NOT NULL,
+  metadata      jsonb NOT NULL DEFAULT '{}',   -- 结构化科研元数据（见下）
   retention_class text NOT NULL DEFAULT 'STANDARD', -- PERMANENT|STANDARD|EPHEMERAL
   expires_at    timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON artifacts (job_id, kind);
 CREATE INDEX ON artifacts (tenant_id, project_id, created_at DESC);
+-- 检索索引：JSONB 条件检索 + 文件名模糊匹配
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX ix_artifacts_metadata_gin ON artifacts USING GIN (metadata jsonb_path_ops);
+CREATE INDEX ix_artifacts_filename_trgm ON artifacts USING GIN (filename gin_trgm_ops);
+```
 
+**Artifact 结构化元数据与检索**
+
+`artifacts.metadata` 是科研数据检索的基础，字段由模板的 `output_spec.metadata_schema` 定义，
+解析器在归档时写入。约定字段（非强制，模板可扩展）：
+
+| 字段 | 含义 | 示例 |
+| --- | --- | --- |
+| `material_system` | 材料体系 | `"Fe-BCC"` |
+| `composition` | 成分/配比 | `{"Fe": 0.9, "C": 0.1}` |
+| `structure_type` | 结构类型 | `"bulk" \| "surface" \| "defect"` |
+| `calculation_type` | 计算类型 | `"scf" \| "relax" \| "md"` |
+| `parameters` | 关键计算参数 | `{"encut": 520, "kpoint": "8 8 8"}` |
+| `tags` | 人工标注标签 | `["候选", "2026-Q4"]` |
+| `dataset_id` | 数据集标识 | 同批次同参数的结果可归组 |
+
+检索能力分三级，逐级启用：
+
+| 级别 | 实现 | 适用规模 | 成本 |
+| --- | --- | --- | --- |
+| L1 元数据过滤 | `metadata @> '{"material_system":"Fe-BCC"}'` + GIN 索引 | 10 万级 | 低，PostgreSQL 内完成 |
+| L2 文件名模糊 | `filename ILIKE '%Fe%'` + trigram 索引 | 10 万级 | 低 |
+| L3 正文全文检索 | `content_text tsvector` 生成列 + GIN | 100 万级 | 中，需抽取正文（结构文件、报告） |
+
+MVP 做 L1 + L2，L3 预留 `artifacts.content_text` 字段但默认不写入。
+检索一律在 SQL 层过滤并强制 `tenant_id`/`project_id` 条件，**不做跨租户的全库检索**；
+排序支持按 `created_at`、`size_bytes`、相关度（文件名匹配度）。
+
+**对象存储相关约定**：
+
+- 内容寻址：`checksum_sha256` 相同的对象在写入时去重（同租户内复用对象键），节省存储并加快归档。
+- 大文件走预签名直传，平台不中转字节；分片上传由 SDK 负责，断点续传用 multipart 的 uploadId 恢复。
+- 生命周期：`retention_class` 驱动清理（`EPHEMERAL` 可配天数、`STANDARD` 随项目保留策略、`PERMANENT` 不清理）。
+
+```sql
 CREATE TABLE result_summaries (         -- 解析产物
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id     uuid NOT NULL REFERENCES tenants(id),
@@ -479,11 +577,49 @@ CREATE TABLE usage_records (
   core_hours    numeric NOT NULL,     -- cpu_cores * hours
   gpu_hours     numeric NOT NULL,
   mem_gb_hours  numeric NOT NULL,
-  status        text NOT NULL,        -- CHARGED | VOID
+  storage_gb_days numeric NOT NULL DEFAULT 0,  -- 当日存储占用折算的 GB·天（派生自快照）
+  status        text NOT NULL,        -- CHARGED | VOID | BILLED
   recorded_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (attempt_id, external_ref)
 );
 CREATE INDEX ON usage_records (tenant_id, recorded_at DESC);
+
+-- 存储存量计量（口径与计费规则见 §9.2）
+CREATE TABLE storage_usage_snapshots (
+  tenant_id     uuid NOT NULL REFERENCES tenants(id),
+  project_id    uuid NOT NULL REFERENCES projects(id),
+  month         date NOT NULL,          -- 快照月份，月初 1 日
+  total_bytes   bigint NOT NULL,        -- 当期期末占用
+  peak_bytes    bigint NOT NULL,        -- 当期峰值
+  artifact_count integer NOT NULL,
+  measured_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, project_id, month)
+);
+
+-- 单价簿与单价明细（计价规则见 §9.4）
+CREATE TABLE price_books (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  scope_type    text NOT NULL,        -- GLOBAL | TENANT | RESOURCE_POOL
+  scope_id      uuid,                 -- tenant_id / pool_id，NULL 表示全局
+  currency      text NOT NULL DEFAULT 'CNY',
+  name          text NOT NULL,
+  effective_from date NOT NULL,
+  effective_to  date,                 -- NULL = 长期有效
+  status        text NOT NULL DEFAULT 'ACTIVE',  -- DRAFT|ACTIVE|EXPIRED
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_price_books_scope ON price_books (scope_type, scope_id, effective_from);
+
+CREATE TABLE price_items (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  price_book_id uuid NOT NULL REFERENCES price_books(id) ON DELETE CASCADE,
+  resource_type text NOT NULL,        -- CPU_CORE_HOUR|GPU_HOUR|MEM_GB_HOUR|STORAGE_GB_MONTH
+  unit          text NOT NULL,        -- core·hour | gpu·hour | GB·hour | GB·month
+  unit_price    numeric NOT NULL,     -- 单价
+  min_charge    numeric NOT NULL DEFAULT 0,  -- 起步计费量
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (price_book_id, resource_type)
+);
 
 CREATE TABLE audit_logs (
   id            bigserial PRIMARY KEY,
@@ -596,7 +732,7 @@ CREATE TABLE submit_receipts (
 
 规则：
 
-- 状态迁移由 `domain/job/state_machine.py` 的一张静态表定义，非法迁移抛 `InvalidTransition`，禁止在业务代码里直接写 `job.status = ...`。
+- 状态迁移由 `domain/job/state_machine.py` 的一张静态表定义，非法迁移抛 `InvalidTransitionError`，禁止在业务代码里直接写 `job.status = ...`。
 - 每次迁移在**同一事务**内写 `jobs.status` 与 `job_events` 一行（`seq = max(seq)+1`），保证时间线与状态永不脱节。
 - `jobs.version` 乐观锁：更新语句带 `WHERE id=:id AND version=:ver`，影响行数为 0 → 抛 `ConcurrentModification`，由上层重试（≤3 次）。
 - **Job 状态 ≠ Attempt 状态**：Attempt 失败时 Job 可能进入 `RETRY_WAIT`，由重试策略决定是否重新排队；达到重试上限才 `FAILED`。
@@ -649,6 +785,19 @@ GET    /api/v1/projects/{project_id}         项目详情
 GET    /api/v1/projects/{project_id}/members 成员列表
 POST   /api/v1/projects/{project_id}/members 添加成员
 DELETE /api/v1/projects/{project_id}/members/{user_id}
+```
+
+**课题组**
+
+```
+POST   /api/v1/groups                          创建课题组
+GET    /api/v1/groups?cursor=&limit=           课题组列表（租户内）
+GET    /api/v1/groups/{group_id}               课题组详情（含项目列表）
+GET    /api/v1/groups/{group_id}/members       组员与角色
+POST   /api/v1/groups/{group_id}/members       添加/调整组员
+DELETE /api/v1/groups/{group_id}/members/{user_id}
+POST   /api/v1/projects/{project_id}/groups    授权其他课题组访问该项目（VIEW|WRITE）
+DELETE /api/v1/projects/{project_id}/groups/{group_id}
 ```
 
 **软件与模板**
@@ -719,8 +868,21 @@ GET    /api/v1/batches/{batch_id}/export   失败原因导出 CSV
 
 ```
 GET    /api/v1/quotas                       当前租户配额（生效值 + 已用 + 剩余）
-GET    /api/v1/usage?from=&to=&group_by=   用量统计（core_hours/gpu_hours/mem_gb_hours）
+GET    /api/v1/usage?from=&to=&group_by=   用量统计（core_hours/gpu_hours/mem_gb_hours/storage_gb_days）
 GET    /api/v1/usage/summary                汇总看板数据
+GET    /api/v1/usage/export                 用量明细导出 CSV
+GET    /api/v1/costs/estimate?from=&to=    成本估算（按生效单价计算，见 §9.4）
+GET    /api/v1/storage?month=              存储占用快照（按项目）
+```
+
+**文件与检索**
+
+```
+POST   /api/v1/files/upload-url            申请预签名直传 URL（大文件不经过平台）
+GET    /api/v1/artifacts?project_id=&kind=&metadata=&q=&from=&to=&cursor=
+                                           科研数据检索（§2.7 的 L1 元数据过滤 + L2 文件名模糊）
+GET    /api/v1/artifacts/{artifact_id}      文件详情（含元数据与校验和）
+POST   /api/v1/artifacts/batch-download-urls  批量生成下载 URL（按权限逐条校验）
 ```
 
 **管理后台（平台级）**
@@ -733,6 +895,9 @@ POST   /api/v1/admin/clusters/{id}/pools    资源池管理
 PUT    /api/v1/admin/quotas/{tenant_id}     设置配额
 POST   /api/v1/admin/templates              发布模板版本
 GET    /api/v1/admin/audit-logs             审计日志查询
+GET    /api/v1/admin/price-books            单价簿列表
+POST   /api/v1/admin/price-books            新建单价簿（含条目，版本不可变）
+PUT    /api/v1/admin/price-books/{id}/status  激活/停用（已激活的单价簿不可修改）
 ```
 
 **Executor 接口（仅服务凭据）**
@@ -926,6 +1091,8 @@ module load {module_name}
 
 ## 9. 资源计量
 
+### 9.1 计算类用量（流量）
+
 - 主数据源：Slurm `sacct`（`JobID` + `State` + `AllocTRES%` + `Elapsed` + `MaxRSS`）。若集群未启用 SlurmDBD，Executor 用 `sacct -b -X` 导出并回传。
 - 去重：`usage_records UNIQUE(attempt_id, external_ref)`；`external_ref = f"{slurm_job_id}:{step}"`。
 - 公式：
@@ -935,7 +1102,40 @@ module load {module_name}
 - 失败、取消、重试尝试**全额计入**（已占用资源），除非模板标记 `no_charge_on_failure`（默认不标记）。
 - 周期配额按 `usage_records.status='CHARGED'` 聚合，与 `tenant_quotas.period_start/end` 对齐。
 - 平台估算值（`source=PLATFORM_ESTIMATE`）仅在 sacct 不可得时兜底，并在管理后台标记数据质量。
-- 计量一致性校验：每 15 分钟抽样比对平台值与 sacct，差异 >2% 告警。
+
+### 9.2 存储用量（存量）
+
+存储与计算的口径不同：计算是**流量**（用多少核时），存储是**存量**（占多少空间）。
+因此存储不记在 `usage_records`（那是按 Attempt 记的流量表），而是按月快照计量，
+快照表定义见 §2.7 的 `storage_usage_snapshots`。
+
+- 口径：`storage_gb_months = 期末占用字节数 ÷ 1GB`；配额按"当期峰值"判定，避免月中清理导致月末账面低于实际。
+- 计量方式：每日 02:00 由 Worker 扫描 `artifacts` 聚合（按 `retention_class` 与 `expires_at` 排除待清理项），写当日快照；月末固化该月峰值。
+- 计入 `usage_records` 的对应字段：`storage_gb_days`（当日快照占用 × 1 天），使账单与用量明细在同一条流水上聚合；快照表是权威，流水是派生。
+- `tenant_quotas.max_storage_mb` 校验的是**当前实时占用**（快照表最新一期），不是周期累计。
+
+### 9.3 一致性校验与差异修复
+
+- 每 15 分钟抽样比对平台值与 sacct，差异 >2% 告警。
+- 差异修复遵循**不可改历史、只做冲正**的原则：
+  1. 定位差异区间（按 `attempt_id` 与 `external_ref`）；
+  2. 标记可疑记录 `status='VOID'`（不删除）；
+  3. 写入修正记录（新 `usage_record`，`source='PLATFORM_ESTIMATE'` 并标注修正原因），与原记录成对出现在明细中；
+  4. 修正操作写 `audit_logs`，由租户管理员审批。
+- 已出账（`status='BILLED'`）的记录**不可作废**，只能在下期冲正——保证账单可复现。
+
+### 9.4 成本估算与单价表
+
+计量回答"用了多少"，**计价**回答"值多少钱"。两者必须分开建模：用量是不可变事实，
+单价会随时间、随租户协议变化，因此单价进独立的表并带生效期，用量与单价在查询时相乘。
+表结构见 §2.7 的 `price_books` / `price_items`。
+
+- **匹配顺序**：租户级 → 资源池级 → 全局；同级取 `effective_from` 最新且在生效期内的一本。
+  匹配结果与生效期一并记录到计算结果，保证同一份用量在任何时间重算都得到相同金额（价格可回溯）。
+- **计算式**：`cost = Σ(用量 × unit_price)`，`min_charge` 在单个 job 维度生效（不足起步量按起步量计）。
+- MVP 只输出**内部成本估算**（供科研经费复盘与配额换算），不出账单、不做商业结算。
+  但数据结构先立起来：后续要做结算时，只需增加账单实体与账期冻结，不需要重构用量与价格。
+- 成本查询与用量查询共用同一时间窗与过滤条件，保证"用量明细"与"成本明细"逐条对得上。
 
 ---
 
@@ -989,6 +1189,12 @@ module load {module_name}
 
 ## 13. 部署与高可用
 
+**当前阶段（前期）**：单实例 Docker Compose 部署 —— Postgres + 控制平面四进程（同镜像、单副本）。
+不引入 Kubernetes 编排，不建设 CD 发布流水线（镜像构建推送、版本打标、部署编排均暂缓）。
+本节下方的多副本与 K8s 形态是**后续扩容目标**，当前不实施；扩容触发条件与迁移路径见 §10 与 README 的 ADR-4。
+
+目标形态（多副本 / 私有化客户场景）：
+
 | 组件 | 副本 | 说明 |
 | --- | --- | --- |
 | api | 2+ | 无状态，Nginx/Ingress 负载均衡 |
@@ -999,6 +1205,18 @@ module load {module_name}
 | PostgreSQL | 主备 + WAL 归档 | 定期全备 + PITR |
 | RabbitMQ | 镜像队列 | 允许重投 |
 | MinIO/S3 | 多副本 | 版本管理 + 跨机架冗余 |
+
+**暂缓项（本期不做）**
+
+| 项 | 状态 | 触发条件 |
+| --- | --- | --- |
+| Kubernetes 编排（manifests / HPA / PDB / NetworkPolicy） | 暂缓 | 需要多副本或跨机房部署时 |
+| CD 发布流水线（镜像构建推送、版本打标、部署编排、迁移自动执行） | 暂缓 | 交付节奏稳定后 |
+| Ingress / TLS 证书自动续期 | 暂缓 | 对外暴露域名时 |
+| 跨地域多活 | 暂缓 | 明确有多机房诉求时 |
+
+暂缓不等于取消：当前 Compose 结构按"同镜像、不同启动命令"组织，多副本化时只需在 Compose
+里加副本数或换成编排系统，**不需要拆分代码或重构进程模型**。
 
 关键点：
 - Scheduler / Worker / Reconciler 无状态，崩溃重启不丢任务（事实在库里）。
@@ -1015,6 +1233,8 @@ module load {module_name}
 - 配额聚合、评分函数、模板 schema 校验、参数渲染转义。
 - Slurm 输出解析（sacct/squeue/sinfo 样本固化为 fixture）。
 - 解析器：各软件解析与规则判定。
+- 权限求值：课题组组长 / 组员 / 项目成员 / 跨组共享 四条路径的能力集合断言。
+- 单价匹配：租户级 > 池级 > 全局的优先级；生效期边界（生效前/生效后取不同价簿）。
 
 **集成（testcontainers 起 PG + Rabbit + MinIO）**
 - 事务边界：预占与配额同事务（并发 20 线程提交，断言不超卖）。
@@ -1022,6 +1242,9 @@ module load {module_name}
 - 乐观锁并发更新冲突。
 - 幂等键：同键同请求返回原 job；同键异请求返回 409。
 - 游标分页稳定性。
+- 检索：元数据过滤与文件名模糊命中正确，且检索结果不越租户（注入跨租户 id 断言为空）。
+- 存储快照：按 `retention_class` 排除项后聚合字节数正确；月末峰值固化正确。
+- 计量冲正：作废原记录 + 写修正记录成对出现，历史不被改写。
 
 **契约（cluster-executor 与平台）**
 - Executor 协议：命令下发/ack/失败重试、预签名上传、状态上报。
@@ -1030,10 +1253,11 @@ module load {module_name}
 **端到端（docker-compose + 假 Slurm）**
 - 完整闭环：提交 → 派发 → Executor 模拟执行 → 回传 → 解析 → 归档 → 计量 → 释放预占。
 - 故障注入：API 重启、Scheduler 重启、Executor 重启、回执丢失、消息重复、集群断网、节点故障、归档失败、取消与完成竞争。
-- 隔离测试：跨租户访问 job/文件、越权取消、未授权软件、配额绕过。
+- 隔离测试：跨租户访问 job/文件、越权取消、未授权软件、配额绕过、跨课题组越权访问项目与文件。
 
 **性能**
 - 10 万 job 数据量下的查询 P95、1000 并发的提交 P95、队列积压恢复速度。
+- 10 万 artifact 下的检索 P95（GIN 索引生效验证，`EXPLAIN` 不走全表扫描）。
 
 ---
 
