@@ -1,0 +1,42 @@
+[Unit]
+Description=多租户算力平台 Cluster Executor
+Documentation=https://example.invalid/mtcasp
+# Executor 依赖平台控制面——控制面不可达时先不要反复重启
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mtcasp-executor
+Group=mtcasp-executor
+WorkingDirectory=/var/lib/mtcasp-executor
+
+Environment=MTCASP_EXECUTOR_PLATFORM_URL=__PLATFORM_URL__
+Environment=MTCASP_EXECUTOR_CLUSTER_ID=__CLUSTER_ID__
+# 令牌从单独的文件读——不要写进 unit 文件
+EnvironmentFile=/etc/mtcasp-executor/executor.env
+Environment=MTCASP_EXECUTOR_WORKSPACE_ROOT=/workspace
+Environment=MTCASP_EXECUTOR_STATE_DB_PATH=/var/lib/mtcasp-executor/state.db
+
+ExecStart=__PREFIX__/bin/mtcasp-executor
+Restart=always
+RestartSec=10
+# 优雅停机：给在途的作业一点时间收尾
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+# 日志进 journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mtcasp-executor
+
+# 收紧权限：Executor 只需要读自己的状态目录与工作目录
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mtcasp-executor /workspace
+StateDirectory=mtcasp-executor
+
+[Install]
+WantedBy=multi-user.target

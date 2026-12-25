@@ -477,6 +477,50 @@ class JobEvent(Base):
     __table_args__ = (UniqueConstraint("job_id", "seq", name="uq_job_events_job_id"),)
 
 
+class Artifact(Base):
+    """文件产物。
+
+    **大文件不走平台中转**——Executor 直传对象存储，
+    平台只记录元数据与校验和。
+    """
+
+    __tablename__ = "artifacts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True
+    )
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    filename: Mapped[str] = mapped_column(String(512), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 结构化科研元数据。列名是 ``metadata``——``metadata`` 在 Declarative 里是保留属性名，
+    #: 所以 Python 侧另起一个名字，列名不变。
+    artifact_metadata: Mapped[dict[str, Any]] = mapped_column(
+        "metadata",
+        JSONB,
+        nullable=False,
+        default=_empty_json,
+        server_default=text("'{}'::jsonb"),
+    )
+    retention_class: Mapped[str] = mapped_column(String(16), nullable=False, default="STANDARD")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class TenantQuota(Base):
     """租户配额。上限值，会被管理员修改。"""
 
@@ -659,6 +703,13 @@ Index(
 )
 Index("ix_resource_reservations_job_id", ResourceReservation.job_id)
 Index("ix_outbox_events_status_available_at", OutboxEvent.status, OutboxEvent.available_at)
+Index("ix_artifacts_job_id_kind", Artifact.job_id, Artifact.kind)
+Index(
+    "ix_artifacts_tenant_project_created",
+    Artifact.tenant_id,
+    Artifact.project_id,
+    Artifact.created_at.desc(),
+)
 Index("ix_dispatch_records_job_id", DispatchRecord.job_id)
 Index(
     "ix_executor_commands_cluster_status",

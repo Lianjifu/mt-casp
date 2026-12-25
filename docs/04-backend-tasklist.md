@@ -532,6 +532,66 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 35. 集群令牌原先只有一个全局配置 → 任何 Executor 都能领走任意集群的命令。
     改为每集群一个令牌（只存哈希），且要求令牌与 `X-Cluster-Id` 同时匹配。
 
+### B4 EXE-01~15 Executor 客户端与 Slurm 接入：已完成并通过验证
+
+Executor 与控制面同仓同包（`src/mtcasp/cluster_executor/`），
+配置前缀独立（`MTCASP_EXECUTOR_`），只依赖 httpx 与 pydantic。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| EXE-01 | ✅ 已验证 | `core/config.py` + `cli.py`（`--help` 可用，cluster_id 必填） |
+| EXE-02 | ✅ 已验证 | `core/loop.py` 长轮询（断线自动重连，命令带租约） |
+| EXE-03 | ✅ 已验证 | `core/command_executor.py`（认领与记录结果分开，命令幂等） |
+| EXE-04 | ✅ 已验证 | `store/local_store.py`（SQLite，attempt_id 唯一，重启不丢） |
+| EXE-05 | ✅ 已验证 | `adapters/sbatch_script.py` + `slurm_adapter.py`（渲染 + 严格转义） |
+| EXE-06 | ✅ 已验证 | `slurm_adapter.py` 状态映射与取消 |
+| EXE-07 | ✅ 已验证 | `slurm_adapter.py` 队列与分区采集（纯函数解析，fixture 驱动） |
+| EXE-08 | ✅ 已验证 | `core/loop.py` 心跳线程 + 资源快照上报 |
+| EXE-09 | ✅ 已验证 | `core/command_executor.py` 输入准备与 sha256 校验 |
+| EXE-10 | ✅ 已验证 | `core/workspace.py`（目录规范 + 权限位，跨租户不可读） |
+| EXE-11 | ✅ 已验证 | `core/collector.py` + 平台预签名直传（文件不经过平台） |
+| EXE-12 | ✅ 已验证 | `core/collector.py`（output/logs/checkpoint 分组回传） |
+| EXE-13 | ✅ 已验证 | `testing/fake_slurm.py`（提交/运行/完成/失败/超时/回执丢失） |
+| EXE-14 | ✅ 已验证 | `deploy/slurm/`（systemd 单元 + 安装脚本 + 健康检查） |
+| EXE-15 | ✅ 已验证 | `core/command_executor.py` `recover_pending_receipts`（反查补写，不盲目重提） |
+| EXE-16 | ✅ 已验证 | `tests/integration/test_executor_flow.py`（全链路：派发 → 提交 → 回执 → 状态推进） |
+
+**平台侧配套**：迁移 `0006_artifacts`（`artifacts` 表）、`POST /api/v1/executor/attempts/{id}/submit`、
+`POST /api/v1/executor/artifacts/upload-url`、`POST /api/v1/executor/artifacts`、
+`/api/v1/files/local` 直传端点、`ObjectStorage.presign_put`。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 130 files already formatted |
+| `mypy`（strict） | Success: no issues found in 93 source files |
+| `pytest`（全量，含集成） | 283 passed |
+| `alembic downgrade 0005` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| Executor CLI | `--help` 可用；集群标识必填 |
+| 部署脚本 | `bash -n` 语法检查通过 |
+
+**实现 Executor 客户端时发现并修复的缺陷**
+
+36. 命令记录用 `ON CONFLICT DO NOTHING` → 已记录命令永远停在 `PROCESSING`，
+    重放命令回执的也是中间状态。已拆成"认领"（只插入）与"记录结果"（更新）两件事。
+37. 提交载荷缺租户/项目/尝试标识与 flag 映射 → Executor 无法拼工作目录、无法渲染脚本。
+    已补齐，并新增 `derive_parameter_specs` 从模板推导 flag（flag 只能来自模板）。
+38. `env_snapshot` 不带 `binary_path` → Executor 拿不到可执行入口，脚本渲染失败。已补。
+39. 作业名与幂等键不一致 → `sacct --name` 反查不到，作业卡在"提交状态未知"。
+    已让作业名就是 attempt_id。
+40. 回执补写走命令 ACK → 原命令已过期，ACK 无效。已改为按 attempt 单独回写。
+41. `artifacts.metadata` 撞上 Declarative 保留属性名 → 映射器初始化即报错。
+    已改为 Python 侧 `artifact_metadata`、列名不变。
+42. Executor 配置前缀与平台相同 → 容易误配。已改为 `MTCASP_EXECUTOR_`。
+43. `cluster_id` 默认空串 → 每次构造配置都校验失败。已改为必填项。
+44. 心跳线程只捕获 `PlatformError` 与 `OSError` → 集群上缺 `sinfo` 时线程直接死掉，
+    平台随后把集群标成 SUSPECT，而日志里只有一条异常看不出原因。已补捕获 `SchedulerError`。
+45. `httpx.ConnectError` 不是 `OSError` → 连接被拒时直接抛到调用方，长轮询循环被打断。
+    已把传输错误统一翻译成 `PlatformError`，调用方只区分"这轮没连上"。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -542,15 +602,16 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 
 ## 7. 下一步
 
-B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，以及 B4 的调度派发核心均已落地并通过验证，接下来按里程碑推进：
+B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，B4 的调度派发核心，
+以及 EXE-01~15 的 Executor 客户端均已落地并通过验证，接下来按里程碑推进：
 
-1. **B4 剩余**（EXE-01~15）——Cluster Executor 客户端：Slurm 适配器（sbatch 渲染与转义、
-   状态映射、队列采集）、工作目录规范、假 Slurm 集群替身；不依赖真实集群，可先在假集群上跑通。
-2. **B5 恢复与一致性**（REC-01~12）——Outbox 发布器、平台 ↔ Executor 对账、预占泄漏回收、
-   状态事件流一致性校验。
-3. **B2 剩余**（DB-14、DB-16、DB-19、DB-21~24、API-25~27）——产物与计量表、课题组层级、单价簿、科研数据检索。
-4. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+1. **B5 恢复与一致性**（REC-01~12）——Outbox 发布器、平台 ↔ Executor 对账（提交确认、作业消失）、
+   预占泄漏回收、状态事件流一致性校验、卡死任务检测。
+2. **B2 剩余**（DB-14、DB-16、DB-19、DB-21、DB-23~24、API-25~27）——产物检索索引（GIN / pg_trgm）、
+   存储快照表、单价簿、科研数据检索。
+3. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+4. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算。
 5. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
-尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、Cluster Executor 客户端尚未开工、
-未实现产物与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。
+尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群（Executor 只在假集群上验证过）、
+未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。

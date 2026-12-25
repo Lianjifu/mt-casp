@@ -17,11 +17,20 @@ from mtcasp.settings import Settings
 
 def configure_logging(settings: Settings) -> None:
     """按配置初始化日志系统。进程启动时调用一次。"""
-    level = getattr(logging, settings.log_level, logging.INFO)
-    logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
+    configure_logging_with(level=settings.log_level, log_format=settings.log_format)
+
+
+def configure_logging_with(*, level: str, log_format: str) -> None:
+    """按级别与格式初始化日志系统。
+
+    Executor 有自己的配置对象，不依赖平台的 ``Settings``——
+    它跑在集群上，不该为了配日志去构造平台配置。
+    """
+    resolved = getattr(logging, level.upper(), logging.INFO)
+    logging.basicConfig(format="%(message)s", stream=sys.stdout, level=resolved)
 
     renderer: Any
-    if settings.log_format == "json":
+    if log_format == "json":
         renderer = structlog.processors.JSONRenderer(ensure_ascii=False)
     else:
         renderer = structlog.dev.ConsoleRenderer(colors=sys.stderr.isatty())
@@ -36,7 +45,7 @@ def configure_logging(settings: Settings) -> None:
             structlog.processors.format_exc_info,
             renderer,
         ],
-        wrapper_class=structlog.make_filtering_bound_logger(level),
+        wrapper_class=structlog.make_filtering_bound_logger(resolved),
         logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )

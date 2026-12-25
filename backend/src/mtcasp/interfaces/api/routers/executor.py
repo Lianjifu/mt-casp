@@ -15,26 +15,37 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
+from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.executor.entities import CommandType
+from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
 from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository
 from mtcasp.infrastructure.db.dispatch_repositories import (
     ClusterSnapshotRepository,
     ExecutorCommandRepository,
+    SubmitReceiptRepository,
 )
 from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.object_storage.client import build_object_storage
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.infrastructure.security.executor_token import verify_executor_token
 from mtcasp.interfaces.api.deps import DbSession
-from mtcasp.interfaces.api.errors import NotFoundError, UnauthorizedError
+from mtcasp.interfaces.api.errors import (
+    NotFoundError,
+    UnauthorizedError,
+    ValidationFailedError,
+)
 from mtcasp.interfaces.api.schemas import (
     ExecutorAckRequest,
+    ExecutorArtifactReport,
     ExecutorCommandList,
     ExecutorCommandResponse,
     ExecutorHeartbeatRequest,
     ExecutorHeartbeatResponse,
+    ExecutorSubmitReport,
+    ExecutorUploadRequest,
 )
 from mtcasp.settings import get_settings
 
@@ -48,6 +59,8 @@ MAX_POLL_WAIT_SECONDS = 30
 POLL_INTERVAL_SECONDS = 1.0
 #: 命令租约时长（秒）。租约过期的命令可被重新领取。
 COMMAND_LEASE_SECONDS = 120
+#: 预签名上传 URL 的有效期（秒）
+UPLOAD_URL_TTL_SECONDS = 900
 
 
 def get_executor_cluster(
@@ -83,6 +96,75 @@ def get_executor_cluster(
 
 
 ExecutorCluster = Annotated[uuid.UUID, Depends(get_executor_cluster)]
+
+
+@router.post("/artifacts/upload-url")
+def request_upload_url(
+    payload: ExecutorUploadRequest,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """申请预签名上传 URL。
+
+    **大文件不走平台中转**——Executor 直接 PUT 到对象存储，
+    平台只签发 URL。对象键由平台决定并记在产物记录里，
+    Executor 上传后回调元数据与校验和。
+    """
+    attempt = JobRepository(session).get_attempt(payload.attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+
+    storage = build_object_storage(get_settings())
+    object_key = f"{attempt.job_id}/{payload.attempt_id}/{payload.kind}/{payload.filename}"
+    upload_url = storage.presign_put(object_key, expires_seconds=UPLOAD_URL_TTL_SECONDS)
+    return {
+        "object_key": object_key,
+        "upload_url": upload_url,
+        "expires_in": UPLOAD_URL_TTL_SECONDS,
+    }
+
+
+@router.post("/artifacts", status_code=status.HTTP_201_CREATED)
+def record_artifact(
+    payload: ExecutorArtifactReport,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """回传产物元数据。
+
+    Executor 上传完成后回调——平台记录校验和与结构化元数据，
+    供后续检索与计量。
+    """
+    attempt = JobRepository(session).get_attempt(payload.attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+    job = JobRepository(session).get_any(attempt.job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+
+    try:
+        kind = ArtifactKind(payload.kind)
+    except ValueError as exc:
+        raise ValidationFailedError(
+            "产物类型非法",
+            {"kind": payload.kind, "allowed": [item.value for item in ArtifactKind]},
+        ) from exc
+
+    record = ArtifactRepository(session).create(
+        tenant_id=job.tenant_id,
+        project_id=job.project_id,
+        job_id=job.id,
+        attempt_id=attempt.id,
+        kind=kind,
+        filename=payload.filename,
+        object_key=payload.object_key,
+        size_bytes=payload.size_bytes,
+        checksum_sha256=payload.checksum_sha256,
+        content_type=payload.content_type,
+        metadata=payload.metadata,
+    )
+    session.commit()
+    return {"id": str(record.id), "filename": record.filename}
 
 
 @router.post("/heartbeat", response_model=ExecutorHeartbeatResponse)
@@ -135,6 +217,46 @@ def pull_commands(
     return ExecutorCommandList(
         items=[ExecutorCommandResponse.from_domain(command) for command in commands]
     )
+
+
+@router.post("/attempts/{attempt_id}/submit")
+def report_submit(
+    attempt_id: uuid.UUID,
+    payload: ExecutorSubmitReport,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """回写提交结果。
+
+    **与命令 ACK 分开**——回执丢失后原命令可能已过期，
+    这时要能直接按 attempt 补写，而不是往一个已终态的命令上 ACK。
+
+    重复回写是幂等的：已确认的 attempt 再写一次不会改变既有作业号。
+    """
+    attempt = JobRepository(session).get_attempt(attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+    if attempt.cluster_id is not None and attempt.cluster_id != cluster_id:
+        raise NotFoundError("执行尝试不存在")
+
+    SubmitReceiptRepository(session).upsert(
+        attempt_id=attempt_id,
+        idempotency_token=str(attempt_id),
+        external_job_id=payload.external_job_id,
+        sbatch_stdout=payload.sbatch_stdout,
+        submitted_at=datetime.now(UTC),
+    )
+    _mark_attempt_submitted(
+        session,
+        attempt_id,
+        {"external_job_id": payload.external_job_id, "sbatch_stdout": payload.sbatch_stdout},
+    )
+    session.commit()
+    return {
+        "attempt_id": str(attempt_id),
+        "external_job_id": payload.external_job_id,
+        "receipt_recovered": payload.receipt_recovered,
+    }
 
 
 @router.post("/commands/{command_id}/ack")

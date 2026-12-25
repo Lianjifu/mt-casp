@@ -40,6 +40,7 @@ mtcasp-api = "mtcasp.entrypoints.api:main"
 mtcasp-scheduler = "mtcasp.entrypoints.scheduler:main"
 mtcasp-worker = "mtcasp.entrypoints.worker:main"
 mtcasp-reconciler = "mtcasp.entrypoints.reconciler:main"
+mtcasp-executor = "mtcasp.cluster_executor.cli:main"
 
 [build-system]
 requires = ["hatchling"]

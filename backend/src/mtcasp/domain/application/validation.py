@@ -66,7 +66,61 @@ def _spec_of(template: TemplateVersion) -> dict[str, Any]:
         "parameters": spec.get("parameters") or {},
         "defaults": spec.get("defaults") or {},
         "required_inputs": spec.get("required_inputs") or [],
+        "flags": spec.get("flags") or {},
+        "entry_arguments": spec.get("entry_arguments") or [],
     }
+
+
+#: JSON Schema 类型到命令行参数类型的映射
+_SCHEMA_KINDS = {
+    "integer": "int",
+    "number": "float",
+    "boolean": "bool",
+}
+
+
+def derive_parameter_specs(template: TemplateVersion) -> list[dict[str, Any]]:
+    """从模板推导命令行参数定义。
+
+    **flag 只能来自模板**——用户不能自己决定参数变成哪个命令行选项，
+    否则就成了绕过模板校验的通道。
+
+    模板的 ``spec.flags`` 可以显式指定 ``{参数名: {"flag": ..., "kind": ...}}``；
+    没指定时 flag 取参数名本身，类型取自参数 schema。
+    """
+    spec = _spec_of(template)
+    schema = spec["parameters"]
+    properties = schema.get("properties") or {}
+    flags = spec["flags"]
+
+    derived: list[dict[str, Any]] = []
+    for name in sorted(properties):
+        override = flags.get(name) or {}
+        kind = override.get("kind")
+        if not kind:
+            schema_type = properties[name].get("type")
+            kind = (
+                _SCHEMA_KINDS.get(schema_type, "string")
+                if isinstance(schema_type, str)
+                else "string"
+            )
+        derived.append(
+            {
+                "name": name,
+                "flag": override.get("flag") or name,
+                "kind": kind,
+            }
+        )
+    return derived
+
+
+def derive_entry_arguments(template: TemplateVersion) -> list[str]:
+    """模板声明的求解器参数（不含用户参数值）。
+
+    这些是**模板的一部分**，已经审批过——但仍要按 shell 规则转义，
+    因为模板也可能来自外部导入。
+    """
+    return [str(item) for item in _spec_of(template)["entry_arguments"]]
 
 
 def _bounds_of(*sources: dict[str, Any]) -> dict[str, dict[str, float]]:

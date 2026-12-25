@@ -71,6 +71,14 @@ class ObjectStorage(Protocol):
         """生成限时下载 URL。"""
         ...
 
+    def presign_put(self, key: str, expires_seconds: int) -> str:
+        """生成限时上传 URL。
+
+        **大文件不走平台中转**——Executor 直接 PUT 到对象存储，
+        平台只签发 URL 与记录元数据。
+        """
+        ...
+
 
 class LocalFileStorage:
     """本地文件系统实现：对象键映射为 ``root/{key}``。
@@ -161,6 +169,13 @@ class LocalFileStorage:
         expires_at = int(time.time()) + expires_seconds
         return f"/api/v1/files/local?key={normalize_key(key)}&token={self._sign(key, expires_at)}"
 
+    def presign_put(self, key: str, expires_seconds: int) -> str:
+        expires_at = int(time.time()) + expires_seconds
+        return (
+            f"/api/v1/files/local?key={normalize_key(key)}"
+            f"&token={self._sign(key, expires_at)}&method=PUT"
+        )
+
 
 class S3Storage:
     """S3 兼容实现（可选依赖 ``boto3``）。"""
@@ -226,6 +241,16 @@ class S3Storage:
             str,
             self._client.generate_presigned_url(
                 "get_object",
+                Params={"Bucket": self._bucket, "Key": normalize_key(key)},
+                ExpiresIn=expires_seconds,
+            ),
+        )
+
+    def presign_put(self, key: str, expires_seconds: int) -> str:
+        return cast(
+            str,
+            self._client.generate_presigned_url(
+                "put_object",
                 Params={"Bucket": self._bucket, "Key": normalize_key(key)},
                 ExpiresIn=expires_seconds,
             ),

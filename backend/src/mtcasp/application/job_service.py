@@ -156,6 +156,7 @@ def submit_job(
             "application_version": app_version.version,
             "module_name": app_version.module_name,
             "container_image": app_version.container_image,
+            "binary_path": app_version.binary_path,
             "runtime_env": app_version.runtime_env,
             "parser_key": app_version.parser_key,
         },

@@ -21,6 +21,7 @@ from mtcasp.settings import Settings, get_settings
 
 #: 平台自己的表（按依赖倒序删除）
 _OWN_TABLES = (
+    "artifacts",
     "job_events",
     "job_attempts",
     "jobs",
@@ -101,7 +102,7 @@ def clean_db(engine: object) -> Iterator[None]:
                 "refresh_tokens, admin_data_grants, applications, application_versions, "
                 "template_versions, tenant_software_grants, clusters, resource_pools, "
                 "jobs, job_attempts, job_events, tenant_quotas, resource_reservations, "
-                "dispatch_records, executor_commands, submit_receipts, "
+                "dispatch_records, executor_commands, submit_receipts, artifacts, "
                 "outbox_events CASCADE"
             )
         )
@@ -154,6 +155,8 @@ def client(
         "MTCASP_DB_PASSWORD": api_settings.db_password.get_secret_value(),
         "MTCASP_JWT_SECRET": api_settings.jwt_secret.get_secret_value(),
         "MTCASP_LOG_LEVEL": "WARNING",
+        # 对象存储要指向可写目录——默认的 /data/objects 在开发机上不存在
+        "MTCASP_STORAGE_LOCAL_ROOT": str(api_settings.storage_local_root),
     }.items():
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()

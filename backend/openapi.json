@@ -2120,6 +2120,162 @@
         }
       }
     },
+    "/api/v1/executor/artifacts/upload-url": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Request Upload Url",
+        "description": "申请预签名上传 URL。\n\n**大文件不走平台中转**——Executor 直接 PUT 到对象存储，\n平台只签发 URL。对象键由平台决定并记在产物记录里，\nExecutor 上传后回调元数据与校验和。",
+        "operationId": "request_upload_url_api_v1_executor_artifacts_upload_url_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Request Upload Url Api V1 Executor Artifacts Upload Url Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/executor/artifacts": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Record Artifact",
+        "description": "回传产物元数据。\n\nExecutor 上传完成后回调——平台记录校验和与结构化元数据，\n供后续检索与计量。",
+        "operationId": "record_artifact_api_v1_executor_artifacts_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorArtifactReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Record Artifact Api V1 Executor Artifacts Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/executor/heartbeat": {
       "post": {
         "tags": [
@@ -2286,6 +2442,94 @@
         }
       }
     },
+    "/api/v1/executor/attempts/{attempt_id}/submit": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Report Submit",
+        "description": "回写提交结果。\n\n**与命令 ACK 分开**——回执丢失后原命令可能已过期，\n这时要能直接按 attempt 补写，而不是往一个已终态的命令上 ACK。\n\n重复回写是幂等的：已确认的 attempt 再写一次不会改变既有作业号。",
+        "operationId": "report_submit_api_v1_executor_attempts__attempt_id__submit_post",
+        "parameters": [
+          {
+            "name": "attempt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Attempt Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorSubmitReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Report Submit Api V1 Executor Attempts  Attempt Id  Submit Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/executor/commands/{command_id}/ack": {
       "post": {
         "tags": [
@@ -2358,6 +2602,104 @@
                   "additionalProperties": true,
                   "title": "Response Ack Command Api V1 Executor Commands  Command Id  Ack Post"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/local": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Download Local",
+        "description": "下载本地对象（凭预签名 token）。",
+        "operationId": "download_local_api_v1_files_local_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Upload Local",
+        "description": "上传本地对象（凭预签名 token）。\n\n**上传的内容不经过 JSON 解析**——直接取原始字节，\n大文件才不会被无谓地读进内存再序列化。",
+        "operationId": "upload_local_api_v1_files_local_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -2674,6 +3016,72 @@
         "title": "ExecutorAckRequest",
         "description": "命令回执。"
       },
+      "ExecutorArtifactReport": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Attempt Id"
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Kind"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "object_key": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Object Key"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Checksum Sha256"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "kind",
+          "filename",
+          "object_key",
+          "size_bytes",
+          "checksum_sha256"
+        ],
+        "title": "ExecutorArtifactReport",
+        "description": "产物元数据回传。"
+      },
       "ExecutorCommandList": {
         "properties": {
           "items": {
@@ -2797,6 +3205,60 @@
         ],
         "title": "ExecutorHeartbeatResponse",
         "description": "心跳响应。"
+      },
+      "ExecutorSubmitReport": {
+        "properties": {
+          "external_job_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "External Job Id"
+          },
+          "sbatch_stdout": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Sbatch Stdout",
+            "default": ""
+          },
+          "receipt_recovered": {
+            "type": "boolean",
+            "title": "Receipt Recovered",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "external_job_id"
+        ],
+        "title": "ExecutorSubmitReport",
+        "description": "提交结果回写。"
+      },
+      "ExecutorUploadRequest": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Attempt Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "OUTPUT"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Filename"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "filename"
+        ],
+        "title": "ExecutorUploadRequest",
+        "description": "申请预签名上传 URL。"
       },
       "HTTPValidationError": {
         "properties": {

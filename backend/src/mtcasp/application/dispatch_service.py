@@ -289,7 +289,7 @@ def dispatch_job(
         command_type=CommandType.SUBMIT,
         attempt_id=attempt.id,
         job_id=locked.id,
-        payload=_submit_payload(locked, candidate, request, app_version, template),
+        payload=_submit_payload(locked, candidate, request, app_version, template, attempt.id),
     )
 
     updated = jobs.update_status(
@@ -403,21 +403,34 @@ def _submit_payload(
     request: ResourceRequest,
     app_version: ApplicationVersion,
     template: TemplateVersion,
+    attempt_id: uuid.UUID,
 ) -> dict[str, Any]:
     """构造提交命令的载荷。
 
     **只传渲染 sbatch 所需的结构化数据**，不在平台侧拼脚本——
     用户永远不能直接提交脚本。
+
+    载荷里必须带上 Executor 拼工作目录所需的租户/项目/尝试标识，
+    以及 flag 映射——缺一个 Executor 就无法渲染脚本。
     """
+    from mtcasp.domain.application.validation import (
+        derive_entry_arguments,
+        derive_parameter_specs,
+    )
+
     return {
         "job_id": str(job.id),
-        "job_name": job.name or f"job-{job.id.hex[:12]}",
+        "attempt_id": str(attempt_id),
+        "tenant_id": str(job.tenant_id),
+        "project_id": str(job.project_id),
         "partition": candidate.pool.partition,
         "workspace_root": candidate.cluster.workspace_root,
         "module_name": app_version.module_name,
         "container_image": app_version.container_image,
         "binary_path": app_version.binary_path,
         "parameters": job.parameters,
+        "parameter_specs": derive_parameter_specs(template),
+        "entry_arguments": derive_entry_arguments(template),
         "resource_request": request.as_dict(),
         "env_snapshot": job.env_snapshot,
         "inputs": job.input_manifest,

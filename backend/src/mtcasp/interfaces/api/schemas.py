@@ -466,6 +466,36 @@ class ExecutorAckRequest(BaseModel):
     error_message: str | None = Field(default=None, max_length=1024)
 
 
+class ExecutorUploadRequest(BaseModel):
+    """申请预签名上传 URL。"""
+
+    attempt_id: uuid.UUID
+    kind: str = "OUTPUT"
+    filename: str = Field(min_length=1, max_length=512)
+
+
+class ExecutorArtifactReport(BaseModel):
+    """产物元数据回传。"""
+
+    attempt_id: uuid.UUID
+    kind: str = Field(min_length=1, max_length=32)
+    filename: str = Field(min_length=1, max_length=512)
+    object_key: str = Field(min_length=1, max_length=1024)
+    size_bytes: int = Field(ge=0)
+    checksum_sha256: str = Field(min_length=64, max_length=64)
+    content_type: str | None = Field(default=None, max_length=255)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutorSubmitReport(BaseModel):
+    """提交结果回写。"""
+
+    external_job_id: str = Field(min_length=1, max_length=128)
+    sbatch_stdout: str = Field(default="", max_length=1024)
+    #: 是否是反查补写的回执
+    receipt_recovered: bool = False
+
+
 class ExecutorHeartbeatRequest(BaseModel):
     """心跳与资源快照。"""
 

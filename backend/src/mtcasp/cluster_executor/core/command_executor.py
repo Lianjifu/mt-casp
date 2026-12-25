@@ -1,0 +1,359 @@
+"""命令执行。
+
+Executor 收到命令后按类型执行，并把结果回执给平台。
+
+**幂等是硬要求**：同一条命令重复下发不能重复执行。
+本地 SQLite 记录已处理的 command_id——重复的直接跳过。
+
+**回执丢失的处理**（EXE-15）：``sbatch`` 提交后、平台收到回执前，
+Executor 可能崩溃。重启后先反查：查到说明提交成功了（补写回执），
+查不到且超阈值才判定"没提交"（可以重试）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from mtcasp.cluster_executor.adapters.base import (
+    SchedulerAdapter,
+    SchedulerError,
+    SubmitRequest,
+)
+from mtcasp.cluster_executor.adapters.sbatch_script import (
+    ParameterSpec,
+    SbatchSpec,
+    ScriptRenderError,
+    render_sbatch_script,
+)
+from mtcasp.cluster_executor.core.platform_client import PlatformClient
+from mtcasp.cluster_executor.core.workspace import WorkspaceLayout
+from mtcasp.cluster_executor.store.local_store import LocalStore
+
+
+class CommandError(Exception):
+    """命令执行失败。"""
+
+
+@dataclass(frozen=True, slots=True)
+class CommandOutcome:
+    """命令执行结果。"""
+
+    command_id: uuid.UUID
+    status: str
+    result: dict[str, Any]
+    error_message: str | None = None
+
+
+class CommandExecutor:
+    """命令执行器。"""
+
+    def __init__(
+        self,
+        *,
+        scheduler: SchedulerAdapter,
+        store: LocalStore,
+        platform: PlatformClient,
+        workspace_root: str,
+        receipt_lookup_timeout_seconds: int = 300,
+    ) -> None:
+        self._scheduler = scheduler
+        self._store = store
+        self._platform = platform
+        self._workspace_root = workspace_root
+        self._receipt_timeout = receipt_lookup_timeout_seconds
+
+    def execute(self, command_id: uuid.UUID, command_type: str, payload: dict[str, Any]) -> None:
+        """执行一条命令并回执。
+
+        **命令幂等**：已处理过的命令直接跳过，不重复执行。
+        """
+        if not self._store.claim_command(command_id=command_id, command_type=command_type):
+            # 之前处理过——不重复执行，只回执既有结果
+            existing = self._store.get_command(command_id)
+            result = (existing or {}).get("result", {})
+            status = (existing or {}).get("status", "DONE")
+            self._platform.ack_command(command_id, status=status, result=result)
+            return
+
+        try:
+            result = self._dispatch(command_type, payload)
+        except (CommandError, SchedulerError, ScriptRenderError) as exc:
+            self._store.finish_command(
+                command_id=command_id,
+                status="FAILED",
+                result={"error_message": str(exc)},
+            )
+            self._platform.ack_command(command_id, status="FAILED", error_message=str(exc))
+            return
+
+        self._store.finish_command(command_id=command_id, status="DONE", result=result)
+        self._platform.ack_command(command_id, status="DONE", result=result)
+
+    def _dispatch(self, command_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """按命令类型分发。"""
+        if command_type == "SUBMIT":
+            return self._handle_submit(payload)
+        if command_type == "CANCEL":
+            return self._handle_cancel(payload)
+        if command_type == "PREPARE":
+            return self._handle_prepare(payload)
+        raise CommandError(f"未知命令类型: {command_type}")
+
+    # ---- SUBMIT ----
+
+    def _handle_submit(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """准备输入 → 渲染脚本 → 提交 → 回执。"""
+        attempt_id = _uuid(payload, "attempt_id")
+        job_id = _uuid(payload, "job_id")
+        tenant_id = _uuid(payload, "tenant_id")
+        project_id = _uuid(payload, "project_id")
+
+        layout = WorkspaceLayout.for_attempt(
+            workspace_root=self._workspace_root,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            job_id=job_id,
+            attempt_id=attempt_id,
+        ).ensure()
+
+        # 已经提交过就别再提——重复提交会重复占用资源
+        existing = self._store.get_submit(attempt_id)
+        if existing is not None:
+            if existing.external_job_id:
+                return {
+                    "external_job_id": existing.external_job_id,
+                    "idempotent_replay": True,
+                }
+            # 有记录但没有作业号：上次提交的回执丢了。
+            # 先反查——查到说明确实提交成功了，查不到才有资格重提。
+            resolved = self._scheduler.lookup_by_token(str(attempt_id))
+            if resolved is not None and resolved.external_job_id:
+                self._store.confirm_submit(attempt_id, resolved.external_job_id)
+                return {
+                    "external_job_id": resolved.external_job_id,
+                    "receipt_recovered": True,
+                }
+            if not _is_stale(existing.submitted_at, self._receipt_timeout):
+                # 刚提交不久，反查查不到很正常——不重提，等下一轮再试
+                raise CommandError(
+                    f"提交回执丢失且暂时反查不到作业，提交状态未知: attempt={attempt_id}"
+                )
+            # 超阈值仍查不到——判定上次确实没提交成功，可以重提
+            self._store.forget_submit(attempt_id)
+
+        spec = _sbatch_spec(payload, layout, attempt_id)
+        script = render_sbatch_script(spec, payload.get("parameters") or {})
+
+        request = SubmitRequest(
+            job_id=job_id,
+            attempt_id=attempt_id,
+            idempotency_token=str(attempt_id),
+            job_name=_job_name(attempt_id),
+            partition=spec.partition,
+            script=script,
+            cpu_cores=spec.cpu_cores,
+            mem_mb=spec.mem_mb,
+            gpu_count=spec.gpu_count,
+            gpu_type=spec.gpu_type,
+            nodes=spec.nodes,
+            max_runtime_seconds=spec.max_runtime_seconds,
+            workspace_path=str(layout.root),
+        )
+
+        submit_result = self._scheduler.submit(request)
+        record = self._store.record_submit(
+            attempt_id=attempt_id,
+            idempotency_token=str(attempt_id),
+            external_job_id=submit_result.external_job_id,
+            sbatch_stdout=submit_result.stdout,
+            script_path=str(layout.root / "submit.sbatch"),
+            confirmed=submit_result.confirmed,
+        )
+
+        if record.external_job_id is None:
+            # 回执丢失——反查确认是否真的提交了
+            resolved = self._scheduler.lookup_by_token(str(attempt_id))
+            if resolved is None:
+                raise CommandError(
+                    f"提交回执丢失且反查不到作业，提交状态未知: attempt={attempt_id}"
+                )
+            self._store.confirm_submit(attempt_id, resolved.external_job_id or "")
+            return {"external_job_id": resolved.external_job_id, "receipt_recovered": True}
+
+        self._store.confirm_submit(attempt_id, record.external_job_id)
+        return {"external_job_id": record.external_job_id}
+
+    # ---- CANCEL ----
+
+    def _handle_cancel(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """取消作业。
+
+        **取消是天然幂等的**——重复 ``scancel`` 同一个作业号无害。
+        """
+        attempt_id = _uuid(payload, "attempt_id")
+        record = self._store.get_submit(attempt_id)
+        if record is None or not record.external_job_id:
+            # 没提交过就没得取消
+            return {"cancelled": False, "reason": "没有已知的提交记录"}
+        self._scheduler.cancel(record.external_job_id)
+        return {"cancelled": True, "external_job_id": record.external_job_id}
+
+    # ---- PREPARE ----
+
+    def _handle_prepare(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """准备输入文件并校验 sha256。
+
+        **校验和不符即中止提交**——文件不对，跑出来的结果没有意义。
+        """
+        attempt_id = _uuid(payload, "attempt_id")
+        job_id = _uuid(payload, "job_id")
+        tenant_id = _uuid(payload, "tenant_id")
+        project_id = _uuid(payload, "project_id")
+
+        layout = WorkspaceLayout.for_attempt(
+            workspace_root=self._workspace_root,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            job_id=job_id,
+            attempt_id=attempt_id,
+        ).ensure()
+
+        inputs = payload.get("inputs") or []
+        prepared: list[dict[str, Any]] = []
+        for item in inputs:
+            filename = str(item.get("filename") or "")
+            if not filename:
+                raise CommandError("输入文件缺少文件名")
+            # 只取文件名，不接受带路径的分量
+            safe_name = Path(filename).name
+            source = Path(str(item.get("source_path") or ""))
+            if not source.is_file():
+                raise CommandError(f"输入文件不存在: {safe_name}")
+            expected = item.get("checksum_sha256")
+            actual = _sha256_of_file(source)
+            if expected and expected != actual:
+                raise CommandError(
+                    f"输入文件校验和不符: {safe_name}（期望 {expected}，实际 {actual}）"
+                )
+            target = layout.input_dir / safe_name
+            target.write_bytes(source.read_bytes())
+            prepared.append(
+                {
+                    "filename": safe_name,
+                    "checksum_sha256": actual,
+                    "size_bytes": target.stat().st_size,
+                }
+            )
+
+        return {"prepared": prepared, "input_dir": str(layout.input_dir)}
+
+
+def _sha256_of_file(path: Path) -> str:
+    """文件内容的 sha256。"""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _uuid(payload: dict[str, Any], key: str) -> uuid.UUID:
+    """从载荷里取 UUID。"""
+    value = payload.get(key)
+    if not value:
+        raise CommandError(f"命令载荷缺少 {key}")
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise CommandError(f"命令载荷的 {key} 非法") from exc
+
+
+def _job_name(attempt_id: uuid.UUID) -> str:
+    """作业名。
+
+    **就是 attempt_id 本身**——``sacct --name`` 按作业名精确匹配，
+    名字与幂等键不一致就反查不到，作业会卡在"提交状态未知"。
+    """
+    return str(attempt_id)
+
+
+def _sbatch_spec(
+    payload: dict[str, Any], layout: WorkspaceLayout, attempt_id: uuid.UUID
+) -> SbatchSpec:
+    """从命令载荷构造渲染规格。
+
+    **作业名带 attempt_id**——回执丢失时要靠 ``sacct --name`` 反查，
+    名字里没有标识就查不到。
+    """
+    resource = payload.get("resource_request") or {}
+    env = payload.get("env_snapshot") or {}
+    specs = tuple(
+        ParameterSpec(name=item["name"], flag=item["flag"], kind=item.get("kind", "string"))
+        for item in payload.get("parameter_specs") or []
+    )
+    return SbatchSpec(
+        job_name=_job_name(attempt_id),
+        partition=str(payload.get("partition") or "cpu"),
+        cpu_cores=int(resource.get("cpu_cores", 1)),
+        mem_mb=int(resource.get("mem_mb", 4096)),
+        nodes=int(resource.get("nodes", 1)),
+        max_runtime_seconds=int(resource.get("max_runtime_seconds", 86_400)),
+        output_dir=str(layout.logs_dir),
+        gpu_count=int(resource.get("gpu_count", 0)),
+        gpu_type=resource.get("gpu_type"),
+        module_name=env.get("module_name"),
+        container_image=env.get("container_image"),
+        binary_path=env.get("binary_path"),
+        entry_arguments=tuple(str(item) for item in payload.get("entry_arguments") or []),
+        parameter_specs=specs,
+        environment={
+            str(key): str(value) for key, value in (payload.get("environment") or {}).items()
+        },
+    )
+
+
+def _is_stale(submitted_at: datetime, timeout_seconds: int) -> bool:
+    """提交记录是否"等够久"。
+
+    刚提交的作业可能还没进 Slurm 的记账，立刻反查必然查不到——
+    这时候不能据此判定"没提交"。
+    """
+    age = (datetime.now(UTC) - submitted_at).total_seconds()
+    return age >= timeout_seconds
+
+
+def recover_pending_receipts(
+    *,
+    store: LocalStore,
+    scheduler: SchedulerAdapter,
+    platform: PlatformClient,
+    timeout_seconds: int,
+) -> int:
+    """重启后反查未确认的提交（EXE-15）。
+
+    返回补写回执的数量。查不到且超阈值的记录保持未确认——
+    **由平台侧判定**（Job 进入协调态，交给 Reconciler），
+    Executor 不擅自重提。
+
+    补写走的是"提交回执"通道而不是命令 ACK——
+    原命令可能早就过期了，往一个已终态的命令上 ACK 没有意义。
+    """
+    recovered = 0
+    for record in store.pending_receipts(older_than_seconds=timeout_seconds):
+        found = scheduler.lookup_by_token(record.idempotency_token)
+        if found is None or not found.external_job_id:
+            continue
+        store.confirm_submit(record.attempt_id, found.external_job_id)
+        platform.report_submit(
+            attempt_id=record.attempt_id,
+            external_job_id=found.external_job_id,
+            sbatch_stdout=found.stdout,
+            receipt_recovered=True,
+        )
+        recovered += 1
+    return recovered

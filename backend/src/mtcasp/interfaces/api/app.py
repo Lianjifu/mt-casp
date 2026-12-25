@@ -30,6 +30,7 @@ from mtcasp.interfaces.api.routers import (
     auth,
     catalog,
     executor,
+    files,
     health,
     jobs,
     projects,
@@ -175,5 +176,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(quotas.router)
     app.include_router(admin_resources.router)
     app.include_router(executor.router)
+    app.include_router(files.router)
 
     return app

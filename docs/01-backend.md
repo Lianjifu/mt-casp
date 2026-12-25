@@ -40,11 +40,12 @@ mt-casp/
 │   │       │   ├── api/          # routers, schemas(pydantic), deps, errors, pagination
 │   │       │   └── executor_api/   # 供 Cluster Executor 调用的接口
 │   │       ├── entrypoints/     # api.py / scheduler.py / worker.py / reconciler.py
+│   │       ├── cluster_executor/  # Executor 客户端（跑在集群侧，见 §6.5）
+│   │       │   ├── core/         # config, loop, command_executor, workspace, collector
+│   │       │   ├── adapters/     # base.py, slurm_adapter.py, sbatch_script.py
+│   │       │   ├── store/        # local_store.py（SQLite 提交记录）
+│   │       │   └── testing/      # fake_slurm.py（假集群替身）
 │   │       └── settings.py      # pydantic-settings
-│   ├── cluster_executor/            # 独立可分发包（也在本仓库）
-│   │   ├── core/                # heartbeat, executor, collector, spooler
-│   │   ├── adapters/            # base.py, slurm_adapter.py, (future) pbs_adapter.py
-│   │   └── store/               # 本地持久化提交记录（sqlite），防回执丢失
 │   └── tests/
 │       ├── unit/  integration/  contract/  e2e/
 ├── frontend/                     # 见 docs/02-frontend.md
@@ -52,9 +53,14 @@ mt-casp/
 │   ├── docker/                   # Dockerfile × 4（api/scheduler/worker/reconciler）+ executor
 │   ├── compose/                  # 本地开发：pg + rabbit + minio
 │   ├── k8s/                      # manifests, hpa, pdb, ingress
-│   └── slurm/                    # executor 部署脚本、spack/环境模块说明
+│   └── slurm/                    # executor 部署脚本、systemd 单元、健康检查
 └── docs/
 ```
+
+**Executor 与控制面同仓同包**（`src/mtcasp/cluster_executor/`）：
+它跑在集群登录节点上，但共享同一份依赖清单与工具链，
+省掉一个独立的发布流程；配置前缀独立（`MTCASP_EXECUTOR_`），
+部署时互不影响。
 
 **分层规则（强制）**
 
@@ -1103,6 +1109,64 @@ module load {module_name}
 - Executor 执行后 `POST /api/v1/executor/commands/{id}/ack` 回传结果；失败命令 `FAILED` + 错误信息，由平台决定重试。
 - 命令幂等：Executor 记录已处理的 `command_id`，重复下发不重复执行（除 CANCEL 幂等天然安全）。
 - 大文件不走 HTTP：Executor 向平台申请预签名 URL，直传对象存储，完成后回调元数据 + sha256。
+
+**已实现的端点**：
+
+| 端点 | 用途 |
+| --- | --- |
+| `POST /api/v1/executor/heartbeat` | 心跳 + 资源快照（软件就绪列表、队列压力、分区） |
+| `GET /api/v1/executor/commands` | 拉取待执行命令（带租约） |
+| `POST /api/v1/executor/commands/{id}/ack` | 命令回执 |
+| `POST /api/v1/executor/attempts/{id}/submit` | 回写提交结果（与 ACK 分开，供回执丢失后补写） |
+| `POST /api/v1/executor/artifacts/upload-url` | 申请预签名上传 URL |
+| `POST /api/v1/executor/artifacts` | 回传产物元数据与 sha256 |
+
+**回执丢失的处理**（EXE-15）：``sbatch`` 提交后、平台收到回执前，Executor 可能崩溃。
+本地 SQLite 记下"我提交过这个 attempt"，重启后按幂等键
+（= attempt_id，写进作业名）反查 Slurm：
+
+- 查到 → 作业确实提交了，补写回执，**不重提**；
+- 查不到且未超阈值 → 状态未知，等下一轮再查，**不重提**；
+- 查不到且超阈值 → 判定上次确实没提交成功，才允许重提。
+
+**绝不盲目重提**——重复提交会重复占用集群资源，且用户会看到两个作业。
+
+### 6.5 Executor 的代码位置与依赖
+
+Executor 与控制面**同仓同包**（`src/mtcasp/cluster_executor/`），
+但**配置前缀独立**（`MTCASP_EXECUTOR_`）——两者跑在不同机器上，
+共用前缀会让人误以为配的是同一份配置。
+
+包内分层：
+
+```
+cluster_executor/
+├── core/          # 配置、长轮询、命令执行、工作目录、输入准备、采集
+├── adapters/      # base.py（协议）、slurm_adapter.py、sbatch_script.py
+├── store/         # local_store.py（SQLite 提交记录）
+└── testing/       # fake_slurm.py（假集群替身）
+```
+
+**只依赖 httpx 与 pydantic**——不引入数据库与 Web 框架，
+它跑在集群登录节点上，不该拖着整个控制面的依赖。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| EXE-01 | ✅ | `core/config.py` + `cli.py`（`--help` 可用） |
+| EXE-02 | ✅ | `core/loop.py` 长轮询（断线自动重连） |
+| EXE-03 | ✅ | `core/command_executor.py`（命令幂等 + 分发） |
+| EXE-04 | ✅ | `store/local_store.py`（SQLite，attempt_id 唯一） |
+| EXE-05 | ✅ | `adapters/sbatch_script.py` + `slurm_adapter.py`（渲染 + 严格转义） |
+| EXE-06 | ✅ | `slurm_adapter.py` 状态映射与取消 |
+| EXE-07 | ✅ | `slurm_adapter.py` 队列与分区采集（纯函数解析，可单测） |
+| EXE-08 | ✅ | `core/loop.py` 心跳线程 + 快照上报 |
+| EXE-09 | ✅ | `core/command_executor.py` 输入准备与 sha256 校验 |
+| EXE-10 | ✅ | `core/workspace.py`（目录规范 + 权限位） |
+| EXE-11 | ✅ | `core/collector.py`（直传 + 元数据回调） |
+| EXE-12 | ✅ | `core/collector.py`（output/logs/checkpoint 分组） |
+| EXE-13 | ✅ | `testing/fake_slurm.py`（提交/运行/完成/失败/超时/回执丢失） |
+| EXE-14 | ✅ | `deploy/slurm/`（systemd 单元 + 安装脚本 + 健康检查） |
+| EXE-15 | ✅ | `core/command_executor.py` `recover_pending_receipts` |
 
 ---
 
