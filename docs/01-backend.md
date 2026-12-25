@@ -818,11 +818,33 @@ DELETE /api/v1/projects/{project_id}/groups/{group_id}
 **软件与模板**
 
 ```
-GET    /api/v1/applications?category=&q=     软件列表（租户可见 + 授权过滤）
-GET    /api/v1/applications/{id}/versions    版本列表
-GET    /api/v1/templates?application_id=     模板列表
-GET    /api/v1/templates/{template_version_id} 模板详情（含 input_schema）
-POST   /api/v1/templates/{template_version_id}/validate  预校验参数（不落库）
+GET    /api/v1/applications?category=&q=            软件列表（租户可见；商业软件未授权时 licensed=false）
+GET    /api/v1/applications/{application_id}/versions 软件版本列表
+GET    /api/v1/templates?application_id=             模板列表
+GET    /api/v1/templates/{template_version_id}       模板详情（参数 Schema、默认值、必需输入、资源策略）
+POST   /api/v1/templates/{template_version_id}/validate  提交前预校验（不落库，返回全部问题）
+GET    /api/v1/resource-pools                       当前租户可用的资源池
+```
+
+- **预校验一次报出全部问题**，而不是提交后逐个报错：参数（JSON Schema）、必需输入文件、
+  资源规格（模板策略 ∩ 软件版本上下限，取更严的一方）、GPU 资源池约束。
+- 模板未声明的参数视为非法——否则用户会以为它生效了。
+- 资源池对租户可见性由 `tenant_allowlist` 决定；专属池只对白名单租户可见。
+
+**管理后台（平台级）**
+
+```
+POST   /api/v1/admin/tenants                / GET / PATCH
+POST   /api/v1/admin/users/{id}/grant-data  平台管理员的数据授权
+GET    /api/v1/admin/clusters               集群列表 + 心跳
+POST   /api/v1/admin/clusters               注册集群
+POST   /api/v1/admin/clusters/{id}/pools    创建资源池
+PUT    /api/v1/admin/quotas/{tenant_id}     设置配额
+POST   /api/v1/admin/templates              发布模板版本
+GET    /api/v1/admin/audit-logs             审计日志查询
+GET    /api/v1/admin/price-books            单价簿列表
+POST   /api/v1/admin/price-books            新建单价簿（含条目，版本不可变）
+PUT    /api/v1/admin/price-books/{id}/status  激活/停用（已激活的单价簿不可修改）
 ```
 
 **任务**
@@ -900,20 +922,6 @@ GET    /api/v1/artifacts/{artifact_id}      文件详情（含元数据与校验
 POST   /api/v1/artifacts/batch-download-urls  批量生成下载 URL（按权限逐条校验）
 ```
 
-**管理后台（平台级）**
-
-```
-POST   /api/v1/admin/tenants                / GET / PATCH
-POST   /api/v1/admin/users/{id}/grant-data  平台管理员的数据授权
-GET    /api/v1/admin/clusters               集群列表 + 心跳
-POST   /api/v1/admin/clusters/{id}/pools    资源池管理
-PUT    /api/v1/admin/quotas/{tenant_id}     设置配额
-POST   /api/v1/admin/templates              发布模板版本
-GET    /api/v1/admin/audit-logs             审计日志查询
-GET    /api/v1/admin/price-books            单价簿列表
-POST   /api/v1/admin/price-books            新建单价簿（含条目，版本不可变）
-PUT    /api/v1/admin/price-books/{id}/status  激活/停用（已激活的单价簿不可修改）
-```
 
 **Executor 接口（仅服务凭据）**
 

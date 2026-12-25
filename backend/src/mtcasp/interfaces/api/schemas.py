@@ -7,9 +7,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
+from mtcasp.domain.application.entities import (
+    Application,
+    ApplicationVersion,
+    TemplateVersion,
+)
+from mtcasp.domain.application.validation import ValidationResult
+from mtcasp.domain.resource.entities import ResourcePool
 from mtcasp.domain.tenant.rbac import Capability
 
 
@@ -123,3 +131,152 @@ class CapabilitiesResponse(BaseModel):
     """能力集合响应。"""
 
     capabilities: list[Capability]
+
+
+class ApplicationResponse(BaseModel):
+    """软件响应。"""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    category: str
+    vendor: str | None = None
+    license_type: str = "INTERNAL"
+    license_note: str | None = None
+    is_active: bool = True
+    #: 商业软件未获授权时为 False——前端据此禁用模板入口
+    licensed: bool = True
+
+    @classmethod
+    def from_domain(cls, application: Application, *, licensed: bool = True) -> ApplicationResponse:
+        """从领域对象构造。"""
+        return cls(
+            id=application.id,
+            slug=application.slug,
+            name=application.name,
+            category=application.category,
+            vendor=application.vendor,
+            license_type=application.license_type,
+            license_note=application.license_note,
+            is_active=application.is_active,
+            licensed=licensed,
+        )
+
+
+class ApplicationVersionResponse(BaseModel):
+    """软件版本响应。"""
+
+    id: uuid.UUID
+    application_id: uuid.UUID
+    version: str
+    module_name: str | None = None
+    container_image: str | None = None
+    runtime_env: dict[str, str] = Field(default_factory=dict)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    output_spec: dict[str, Any] = Field(default_factory=dict)
+    parser_key: str | None = None
+    resource_bounds: dict[str, Any] = Field(default_factory=dict)
+    is_active: bool = True
+
+    @classmethod
+    def from_domain(cls, version: ApplicationVersion) -> ApplicationVersionResponse:
+        """从领域对象构造。"""
+        return cls(
+            id=version.id,
+            application_id=version.application_id,
+            version=version.version,
+            module_name=version.module_name,
+            container_image=version.container_image,
+            runtime_env=dict(version.runtime_env or {}),
+            input_schema=dict(version.input_schema or {}),
+            output_spec=dict(version.output_spec or {}),
+            parser_key=version.parser_key,
+            resource_bounds=dict(version.resource_bounds or {}),
+            is_active=version.is_active,
+        )
+
+
+class TemplateResponse(BaseModel):
+    """模板响应：参数 Schema、默认值、必需输入与资源策略。"""
+
+    id: uuid.UUID
+    application_version_id: uuid.UUID
+    name: str
+    version: int
+    spec: dict[str, Any] = Field(default_factory=dict)
+    resource_policy: dict[str, Any] = Field(default_factory=dict)
+    is_active: bool = True
+
+    @classmethod
+    def from_domain(cls, template: TemplateVersion) -> TemplateResponse:
+        """从领域对象构造。"""
+        return cls(
+            id=template.id,
+            application_version_id=template.application_version_id,
+            name=template.name,
+            version=template.version,
+            spec=dict(template.spec or {}),
+            resource_policy=dict(template.resource_policy or {}),
+            is_active=template.is_active,
+        )
+
+
+class ResourcePoolResponse(BaseModel):
+    """资源池响应。"""
+
+    id: uuid.UUID
+    cluster_id: uuid.UUID
+    slug: str
+    name: str
+    partition: str
+    pool_type: str
+    gpu_type: str | None = None
+    total_cpu: int = 0
+    total_mem_mb: int = 0
+    total_gpu: int = 0
+    weight: int = 100
+
+    @classmethod
+    def from_domain(cls, pool: ResourcePool) -> ResourcePoolResponse:
+        """从领域对象构造。"""
+        return cls(
+            id=pool.id,
+            cluster_id=pool.cluster_id,
+            slug=pool.slug,
+            name=pool.name,
+            partition=pool.partition,
+            pool_type=pool.pool_type.value,
+            gpu_type=pool.gpu_type,
+            total_cpu=pool.total_cpu,
+            total_mem_mb=pool.total_mem_mb,
+            total_gpu=pool.total_gpu,
+            weight=pool.weight,
+        )
+
+
+class ValidationIssueResponse(BaseModel):
+    """一条校验问题。"""
+
+    field: str
+    message: str
+    code: str
+
+
+class ValidationResponse(BaseModel):
+    """模板预校验结果。"""
+
+    valid: bool
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    issues: list[ValidationIssueResponse] = Field(default_factory=list)
+
+    @classmethod
+    def from_result(cls, result: ValidationResult) -> ValidationResponse:
+        """从领域校验结果构造。"""
+        return cls(
+            valid=result.valid,
+            parameters=dict(result.parameters or {}),
+            issues=[
+                ValidationIssueResponse(field=issue.field, message=issue.message, code=issue.code)
+                for issue in result.issues
+            ],
+        )

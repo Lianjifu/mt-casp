@@ -48,7 +48,7 @@ def _tenant_scoped(stmt: Select[Any], model: Any, tenant_id: uuid.UUID) -> Selec
     return stmt.where(model.tenant_id == tenant_id)
 
 
-def _flush(session: Session, *, duplicate_message: str) -> None:
+def flush_or_duplicate(session: Session, *, duplicate_message: str) -> None:
     """flush 并把唯一约束冲突翻译成 ``DuplicateError``。
 
     其他完整性错误（NOT NULL、外键、类型）原样抛出——
@@ -71,7 +71,7 @@ class TenantRepository:
     def create(self, *, slug: str, name: str) -> Tenant:
         model = TenantModel(slug=slug, name=name)
         self._session.add(model)
-        _flush(self._session, duplicate_message=f"租户标识已存在: {slug}")
+        flush_or_duplicate(self._session, duplicate_message=f"租户标识已存在: {slug}")
         return _to_tenant(model)
 
     def get(self, tenant_id: uuid.UUID) -> Tenant | None:
@@ -117,7 +117,7 @@ class UserRepository:
             is_platform_admin=is_platform_admin,
         )
         self._session.add(model)
-        _flush(self._session, duplicate_message=f"邮箱已被使用: {email}")
+        flush_or_duplicate(self._session, duplicate_message=f"邮箱已被使用: {email}")
         return _to_user(model)
 
     def get(self, user_id: uuid.UUID) -> User | None:
@@ -147,7 +147,7 @@ class MembershipRepository:
     def add(self, *, tenant_id: uuid.UUID, user_id: uuid.UUID, role: TenantRole) -> Membership:
         model = MembershipModel(tenant_id=tenant_id, user_id=user_id, role=role.value)
         self._session.add(model)
-        _flush(self._session, duplicate_message="该用户已是本租户成员")
+        flush_or_duplicate(self._session, duplicate_message="该用户已是本租户成员")
         return Membership(id=model.id, tenant_id=model.tenant_id, user_id=model.user_id, role=role)
 
     def list_roles(self, user_id: uuid.UUID) -> dict[uuid.UUID, TenantRole]:
@@ -182,7 +182,7 @@ class ProjectRepository:
             owner_user_id=owner_user_id,
         )
         self._session.add(model)
-        _flush(self._session, duplicate_message=f"项目标识已存在: {slug}")
+        flush_or_duplicate(self._session, duplicate_message=f"项目标识已存在: {slug}")
         return _to_project(model)
 
     def get(self, tenant_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
@@ -221,7 +221,7 @@ class ProjectRepository:
     ) -> ProjectMember:
         model = ProjectMemberModel(project_id=project_id, user_id=user_id, role=role.value)
         self._session.add(model)
-        _flush(self._session, duplicate_message="该用户已是项目成员")
+        flush_or_duplicate(self._session, duplicate_message="该用户已是项目成员")
         return ProjectMember(project_id=project_id, user_id=user_id, role=role)
 
     def list_members(self, tenant_id: uuid.UUID, project_id: uuid.UUID) -> list[ProjectMember]:
@@ -321,7 +321,7 @@ class DataGrantRepository:
             expires_at=expires_at,
         )
         self._session.add(model)
-        _flush(self._session, duplicate_message="该管理员已对本租户持有同级别授权")
+        flush_or_duplicate(self._session, duplicate_message="该管理员已对本租户持有同级别授权")
 
 
 class RefreshTokenRepository:

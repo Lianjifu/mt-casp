@@ -37,6 +37,9 @@ class Capability(StrEnum):
     QUOTA_READ = "quota.read"
     USAGE_READ = "usage.read"
     TEMPLATE_READ = "template.read"
+    TEMPLATE_MANAGE = "template.manage"
+    RESOURCE_READ = "resource.read"
+    CLUSTER_MANAGE = "cluster.manage"
 
 
 _VIEW_ONLY: frozenset[Capability] = frozenset(
@@ -45,6 +48,7 @@ _VIEW_ONLY: frozenset[Capability] = frozenset(
         Capability.JOB_READ,
         Capability.FILE_READ,
         Capability.TEMPLATE_READ,
+        Capability.RESOURCE_READ,
     }
 )
 
@@ -59,6 +63,7 @@ _RESEARCHER: frozenset[Capability] = frozenset(
         Capability.FILE_READ,
         Capability.FILE_WRITE,
         Capability.TEMPLATE_READ,
+        Capability.RESOURCE_READ,
     }
 )
 
@@ -69,6 +74,9 @@ _TENANT_ADMIN: frozenset[Capability] = _PROJECT_ADMIN | {
     Capability.GROUP_MANAGE,
     Capability.QUOTA_READ,
     Capability.USAGE_READ,
+    Capability.TEMPLATE_READ,
+    Capability.TEMPLATE_MANAGE,
+    Capability.RESOURCE_READ,
 }
 
 _AUDITOR: frozenset[Capability] = _VIEW_ONLY | {Capability.QUOTA_READ, Capability.USAGE_READ}

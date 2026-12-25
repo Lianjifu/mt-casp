@@ -22,7 +22,7 @@ from mtcasp.domain.errors import (
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.interfaces.api.errors import ErrorCode, ErrorDetail, ErrorResponse, PlatformError
 from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
-from mtcasp.interfaces.api.routers import auth, health, projects
+from mtcasp.interfaces.api.routers import admin_resources, auth, catalog, health, projects
 from mtcasp.settings import Settings, get_settings
 
 logger = get_logger(__name__)
@@ -148,5 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router)
     app.include_router(projects.router)
+    app.include_router(catalog.router)
+    app.include_router(admin_resources.router)
 
     return app

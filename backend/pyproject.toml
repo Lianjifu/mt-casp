@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.6,<3",
     "PyJWT>=2.10,<3",
+    "jsonschema>=4.23,<5",
     "structlog>=24.4,<25",
     "httpx>=0.27,<0.29",
     "prometheus-client>=0.21,<1",
@@ -30,6 +31,7 @@ dev = [
     "ruff>=0.8,<0.9",
     "mypy>=1.13,<2",
     "types-boto3>=1.35,<2",
+    "types-jsonschema>=4.23,<5",
 ]
 all = ["mtcasp[mq,s3]"]
 

@@ -365,10 +365,12 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | INF-10 | ✅ 已验证 | `infrastructure/object_storage/client.py`（本地文件 + 可选 S3） |
 | INF-11 | ✅ 已验证 | `.github/workflows/ci.yml`（含集成测试与契约校验） |
 | INF-12 | ✅ 已验证 | `tools/export_openapi.py`、`backend/openapi.json` 入库并由 CI 校验同步 |
+| DB-03 | ✅ 已验证 | `domain/application/entities.py`（软件/版本/模板版本） |
+| DB-04 | ✅ 已验证 | `domain/resource/entities.py`（集群/资源池/资源请求） |
 | DB-01 | ✅ 已验证 | `domain/enums.py`（全部枚举 + 与文档一致性测试） |
 | DB-02 | ✅ 已验证 | `domain/tenant/entities.py`（租户/用户/成员/项目的纯领域模型） |
 | DB-07 | ✅ 已验证 | `domain/job/state_machine.py`（状态迁移表 + 测试） |
-| DB-08 | ✅ 已验证 | `infrastructure/db/models.py` + 迁移 `0001`、`0002` |
+| DB-08 | ✅ 已验证 | `infrastructure/db/models.py` + 迁移 `0001`~`0003`（含软件/模板/集群/资源池/许可授权） |
 | DB-13 | ✅ 已验证 | `interfaces/api/schemas.py`（对外数据模型，不泄漏内部字段） |
 | DB-15 | ✅ 已验证 | `db/base.py` 时间戳 Mixin + `projects.version` 乐观锁 |
 | DB-17 | ✅ 已验证 | `admin_data_grants` 表与 `DataGrantRepository`（平台管理员数据授权） |
@@ -380,6 +382,8 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | API-06 | ✅ 已验证 | `interfaces/api/routers/projects.py`（项目 CRUD + 成员管理 + 乐观锁更新） |
 | API-18 | ✅ 已验证 | `GET /api/v1/auth/me`（返回能力集合，前端不硬编码角色） |
 | API-19 | ✅ 已验证 | `tools/export_openapi.py` + `backend/openapi.json` |
+| API-07 | ✅ 已验证 | `interfaces/api/routers/catalog.py`（软件列表，未授权时 licensed=false） |
+| API-08 | ✅ 已验证 | `domain/application/validation.py` + 预校验接口（一次报出全部问题） |
 | API-21 | ✅ 已验证 | `interfaces/api/routers/health.py`（`/healthz` `/readyz`） |
 
 **验证结果**（本机实测）
@@ -389,13 +393,13 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | `ruff check .` | All checks passed |
 | `ruff format --check .` | 66 files already formatted |
 | `mypy`（strict） | Success: no issues found in 46 source files |
-| `pytest -m "not integration"` | 68 passed |
-| `pytest -m integration` | 12 passed（真实 PostgreSQL） |
-| `alembic upgrade head` | 7 张业务表 + alembic_version 建出 |
+| `pytest -m "not integration"` | 82 passed |
+| `pytest -m integration` | 24 passed（真实 PostgreSQL） |
+| `alembic upgrade head` | 15 张业务表 + alembic_version 建出 |
 | `alembic downgrade base` → `upgrade head` | 往返成功 |
 | `alembic check`（ORM 与迁移漂移） | No new upgrade operations detected |
 | API 冒烟 | 登录 → 建项目 → 列表 → `auth/me` 全通；无令牌 401；跨租户 404；乐观锁冲突 409 |
-| OpenAPI 契约 | 11 个路径，已入库 `backend/openapi.json`，CI 校验同步 |
+| OpenAPI 契约 | 19 个路径，已入库 `backend/openapi.json`，CI 校验同步 |
 | 三进程生命周期 | scheduler / worker / reconciler 启动后收到 SIGTERM 均优雅退出 |
 
 **验证中发现并修复的缺陷**（说明人工复核确有价值）
@@ -429,6 +433,15 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 18. FastAPI 204 响应不允许带请求体 → 登出接口改为 200 + `{"revoked": true}`。
 19. 集成测试未隔离数据（固定 slug/邮箱撞唯一约束）→ 已加自动清理，并改用唯一标识。
 20. 应用引擎连接池未释放 → GC 时触发 `ResourceWarning`（在 `filterwarnings=error` 下判失败）。已修。
+
+**实现软件模板与资源池时发现并修复的缺陷**
+
+21. 迁移 `0003` 的 `applications.tenant_id` / `template_versions.tenant_id` 外键漏了
+    `ON DELETE CASCADE`，与 ORM 漂移（`alembic check` 抓到）。已修迁移。
+22. 模板未声明的参数被静默忽略 → 用户以为参数生效了。校验器改为显式报
+    `PARAM_UNKNOWN`。
+23. 资源上下限在模板与软件版本不一致时只取模板的宽松值 → 改为两者取更严的一方。
+24. 预校验只报第一个错误 → 改为一次收集全部问题（参数、必需输入、资源、GPU 池约束）。
 
 **lint 配置调整**：RUF001/002/003（全角标点误报，中文技术文档正常书写）已加入忽略；`BLE` 规则启用以约束宽泛异常捕获。
 
