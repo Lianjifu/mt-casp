@@ -1,0 +1,98 @@
+"""统一错误模型与异常体系。
+
+所有对外错误都收敛为 ``{"error": {"code", "message", "details", "request_id"}}`` 结构，
+前端按 ``code`` 分流处理。
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ErrorCode(StrEnum):
+    """对外错误码。"""
+
+    VALIDATION_ERROR = "VALIDATION_ERROR"
+    TENANT_FORBIDDEN = "TENANT_FORBIDDEN"
+    PROJECT_FORBIDDEN = "PROJECT_FORBIDDEN"
+    NOT_FOUND = "NOT_FOUND"
+    IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT"
+    QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+    RESOURCE_UNAVAILABLE = "RESOURCE_UNAVAILABLE"
+    TEMPLATE_INVALID = "TEMPLATE_INVALID"
+    SOFTWARE_NOT_LICENSED = "SOFTWARE_NOT_LICENSED"
+    INVALID_TRANSITION = "INVALID_TRANSITION"
+    CONCURRENT_MODIFICATION = "CONCURRENT_MODIFICATION"
+    RATE_LIMITED = "RATE_LIMITED"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
+
+
+class ErrorDetail(BaseModel):
+    """错误体。"""
+
+    code: ErrorCode
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    request_id: str = ""
+
+
+class ErrorResponse(BaseModel):
+    """错误响应包装。"""
+
+    error: ErrorDetail
+
+
+class PlatformError(Exception):
+    """平台基础异常。子类按错误码细分。"""
+
+    code: ErrorCode = ErrorCode.INTERNAL_ERROR
+    status_code: int = 400
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        code: ErrorCode | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}
+        if code is not None:
+            self.code = code
+        if status_code is not None:
+            self.status_code = status_code
+
+
+class ValidationFailedError(PlatformError):
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, details=details, code=ErrorCode.VALIDATION_ERROR, status_code=422)
+
+
+class NotFoundError(PlatformError):
+    def __init__(self, message: str = "资源不存在") -> None:
+        super().__init__(message, code=ErrorCode.NOT_FOUND, status_code=404)
+
+
+class ForbiddenError(PlatformError):
+    def __init__(self, message: str = "无权访问该资源") -> None:
+        super().__init__(message, code=ErrorCode.TENANT_FORBIDDEN, status_code=403)
+
+
+class ConflictError(PlatformError):
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            message,
+            details=details,
+            code=ErrorCode.IDEMPOTENCY_KEY_CONFLICT,
+            status_code=409,
+        )
+
+
+class QuotaExceededError(PlatformError):
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, details=details, code=ErrorCode.QUOTA_EXCEEDED, status_code=429)

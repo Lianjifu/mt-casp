@@ -1,0 +1,96 @@
+[project]
+name = "mtcasp"
+version = "0.1.0"
+description = "多租户算力与作业调度运营平台 — 控制平面后端"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<0.116",
+    "uvicorn[standard]>=0.32,<0.33",
+    "sqlalchemy>=2.0.36,<2.1",
+    "psycopg[binary]>=3.2,<3.3",
+    "alembic>=1.14,<1.15",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "structlog>=24.4,<25",
+    "httpx>=0.27,<0.29",
+    "prometheus-client>=0.21,<1",
+    "tenacity>=9.0,<10",
+]
+
+# 单实例默认部署只依赖数据库；以下为可选增强
+[project.optional-dependencies]
+mq = ["pika>=1.3,<2"]
+s3 = ["boto3>=1.35,<2"]
+dev = [
+    "pytest>=8.3,<9",
+    "pytest-cov>=6.0,<7",
+    "pytest-mock>=3.14,<4",
+    "testcontainers[postgres]>=4.8,<5",
+    "ruff>=0.8,<0.9",
+    "mypy>=1.13,<2",
+    "types-boto3>=1.35,<2",
+]
+all = ["mtcasp[mq,s3]"]
+
+[project.scripts]
+mtcasp-api = "mtcasp.entrypoints.api:main"
+mtcasp-scheduler = "mtcasp.entrypoints.scheduler:main"
+mtcasp-worker = "mtcasp.entrypoints.worker:main"
+mtcasp-reconciler = "mtcasp.entrypoints.reconciler:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mtcasp"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF", "C4", "T20", "ASYNC", "S", "BLE"]
+ignore = [
+    "S101",    # assert：仅测试代码使用
+    "B008",    # FastAPI Depends() 默认值惯用法
+    # 中文技术文档中全角标点是正常书写，不视为"歧义字符"
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B011"]
+"migrations/**" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mtcasp"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+packages = ["mtcasp"]
+exclude = ["^migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "pika.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
+filterwarnings = [
+    "error",
+    # starlette 0.46 在 anyio 4.x 下仍引用已废弃的 anyio.abc 别名，属上游问题
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
+]
+markers = [
+    "integration: 需要 testcontainers 或外部服务",
+    "e2e: 端到端场景",
+    "slow: 耗时较长的用例",
+]

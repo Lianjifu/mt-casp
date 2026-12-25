@@ -1,0 +1,329 @@
+"""应用配置。
+
+所有配置来自环境变量（前缀 ``MTCASP_``）或 ``.env`` 文件。
+
+单实例部署取向：**数据库是唯一硬依赖**。消息总线默认进程内实现，对象存储默认本地文件目录，
+RabbitMQ / S3 仅在显式开启时使用（``MTCASP_BUS_BACKEND`` / ``MTCASP_STORAGE_BACKEND``），
+对应的第三方依赖是可选 extras，不装也能跑。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EnvName = Literal["local", "staging", "production"]
+LogFormat = Literal["json", "console"]
+BusBackend = Literal["memory", "rabbitmq"]
+StorageBackend = Literal["local", "s3"]
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseConfig:
+    """数据库连接参数。"""
+
+    host: str
+    port: int
+    name: str
+    user: str
+    password: str
+    pool_size: int
+    max_overflow: int
+    echo: bool
+
+    @property
+    def dsn(self) -> str:
+        return (
+            f"postgresql+psycopg://{self.user}:{self.password}"
+            f"@{self.host}:{self.port}/{self.name}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RabbitMQConfig:
+    """消息队列连接参数（仅 ``bus_backend=rabbitmq`` 时使用）。"""
+
+    host: str
+    port: int
+    user: str
+    password: str
+    vhost: str
+    exchange: str
+
+
+@dataclass(frozen=True, slots=True)
+class StorageConfig:
+    """对象存储参数。
+
+    ``backend=local`` 时写入 ``local_root`` 下的目录树，对象键与 S3 前缀语义一致；
+    ``backend=s3`` 时使用 ``endpoint/bucket``。
+    """
+
+    backend: StorageBackend
+    endpoint: str
+    region: str
+    bucket: str
+    access_key: str
+    secret_key: str
+    local_root: Path
+    presign_expiry_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class ApiConfig:
+    """对外接口服务参数。"""
+
+    host: str
+    port: int
+    cors_origins: tuple[str, ...]
+    jwt_secret: str
+    jwt_algorithm: str
+    jwt_access_ttl_seconds: int
+    jwt_refresh_ttl_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class SchedulerConfig:
+    """调度器策略参数。"""
+
+    claim_interval_seconds: float
+    claim_batch_size: int
+    dispatch_timeout_seconds: int
+    aging_interval_seconds: int
+    max_skip: int
+    pool_weight: float
+    fit_weight: float
+    queue_weight: float
+    data_locality_weight: float
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcilerConfig:
+    """协调器对账参数。"""
+
+    interval_seconds: float
+    dispatch_stale_seconds: int
+    collect_stale_seconds: int
+    cluster_heartbeat_timeout_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutorConfig:
+    """Cluster Executor 接入参数。"""
+
+    url: str
+    token: str
+    poll_seconds: int
+    heartbeat_seconds: int
+    workspace_root: str
+
+
+class Settings(BaseSettings):
+    """控制平面全部配置项。"""
+
+    model_config = SettingsConfigDict(
+        env_prefix="MTCASP_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # 运行环境
+    env: EnvName = "local"
+    log_level: str = "INFO"
+    log_format: LogFormat = "json"
+
+    # 数据库（唯一硬依赖）
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "mtcasp"
+    db_user: str = "mtcasp"
+    db_password: SecretStr = SecretStr("mtcasp")
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_echo: bool = False
+
+    # 消息总线
+    bus_backend: BusBackend = "memory"
+    rabbitmq_host: str = "localhost"
+    rabbitmq_port: int = 5672
+    rabbitmq_user: str = "mtcasp"
+    rabbitmq_password: SecretStr = SecretStr("mtcasp")
+    rabbitmq_vhost: str = "/"
+    rabbitmq_exchange: str = "mtcasp"
+
+    # 对象存储
+    storage_backend: StorageBackend = "local"
+    s3_endpoint: str = "http://localhost:9000"
+    s3_region: str = "us-east-1"
+    s3_bucket: str = "mtcasp"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: SecretStr = SecretStr("minioadmin")
+    s3_presign_expiry_seconds: int = 900
+    storage_local_root: Path = Path("/data/objects")
+
+    # API
+    api_host: str = "0.0.0.0"  # noqa: S104 - 容器内需监听全部网卡，由端口映射控制暴露面
+    api_port: int = 8000
+    api_cors_origins: str = "http://localhost:5173"
+    jwt_secret: SecretStr = SecretStr("change-me-in-production")
+    jwt_algorithm: str = "HS256"
+    jwt_access_ttl_seconds: int = 900
+    jwt_refresh_ttl_seconds: int = 2_592_000
+
+    # 调度器
+    scheduler_claim_interval_seconds: float = 2.0
+    scheduler_claim_batch_size: int = 32
+    scheduler_dispatch_timeout_seconds: int = 30
+    scheduler_aging_interval_seconds: int = 300
+    scheduler_max_skip: int = 3
+    scheduler_pool_weight: float = 0.15
+    scheduler_fit_weight: float = 0.35
+    scheduler_queue_weight: float = 0.30
+    scheduler_data_locality_weight: float = 0.20
+
+    # 协调器
+    reconciler_interval_seconds: float = 15.0
+    reconciler_dispatch_stale_seconds: int = 120
+    reconciler_collect_stale_seconds: int = 1800
+    reconciler_cluster_heartbeat_timeout_seconds: int = 90
+
+    # Executor
+    executor_url: str = "http://localhost:8000"
+    executor_token: SecretStr = SecretStr("change-me")
+    executor_poll_seconds: int = 30
+    executor_heartbeat_seconds: int = 30
+    executor_workspace_root: str = "/workspace"
+
+    @field_validator("log_level")
+    @classmethod
+    def _normalize_log_level(cls, value: str) -> str:
+        level = value.upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError(f"非法的日志级别: {value}")
+        return level
+
+    @field_validator("s3_presign_expiry_seconds")
+    @classmethod
+    def _cap_presign_expiry(cls, value: int) -> int:
+        if value <= 0 or value > 900:
+            raise ValueError("预签名 URL 有效期必须在 1~900 秒之间")
+        return value
+
+    @model_validator(mode="after")
+    def _reject_default_secrets_in_production(self) -> Settings:
+        if self.env != "production":
+            return self
+        defaults = {
+            "jwt_secret": "change-me-in-production",
+            "db_password": "mtcasp",
+            "executor_token": "change-me",
+            "s3_secret_key": "minioadmin",
+        }
+        actual = {
+            "jwt_secret": self.jwt_secret.get_secret_value(),
+            "db_password": self.db_password.get_secret_value(),
+            "executor_token": self.executor_token.get_secret_value(),
+            "s3_secret_key": self.s3_secret_key.get_secret_value(),
+        }
+        for name, value in actual.items():
+            if value == defaults[name]:
+                raise ValueError(f"生产环境必须显式配置 {name}")
+        return self
+
+    # ---- 按子系统聚合 ----
+
+    @property
+    def db_config(self) -> DatabaseConfig:
+        return DatabaseConfig(
+            host=self.db_host,
+            port=self.db_port,
+            name=self.db_name,
+            user=self.db_user,
+            password=self.db_password.get_secret_value(),
+            pool_size=self.db_pool_size,
+            max_overflow=self.db_max_overflow,
+            echo=self.db_echo,
+        )
+
+    @property
+    def rabbitmq_config(self) -> RabbitMQConfig:
+        return RabbitMQConfig(
+            host=self.rabbitmq_host,
+            port=self.rabbitmq_port,
+            user=self.rabbitmq_user,
+            password=self.rabbitmq_password.get_secret_value(),
+            vhost=self.rabbitmq_vhost,
+            exchange=self.rabbitmq_exchange,
+        )
+
+    @property
+    def storage_config(self) -> StorageConfig:
+        return StorageConfig(
+            backend=self.storage_backend,
+            endpoint=self.s3_endpoint,
+            region=self.s3_region,
+            bucket=self.s3_bucket,
+            access_key=self.s3_access_key,
+            secret_key=self.s3_secret_key.get_secret_value(),
+            local_root=self.storage_local_root,
+            presign_expiry_seconds=self.s3_presign_expiry_seconds,
+        )
+
+    @property
+    def api_config(self) -> ApiConfig:
+        return ApiConfig(
+            host=self.api_host,
+            port=self.api_port,
+            cors_origins=tuple(
+                origin.strip() for origin in self.api_cors_origins.split(",") if origin.strip()
+            ),
+            jwt_secret=self.jwt_secret.get_secret_value(),
+            jwt_algorithm=self.jwt_algorithm,
+            jwt_access_ttl_seconds=self.jwt_access_ttl_seconds,
+            jwt_refresh_ttl_seconds=self.jwt_refresh_ttl_seconds,
+        )
+
+    @property
+    def scheduler_config(self) -> SchedulerConfig:
+        return SchedulerConfig(
+            claim_interval_seconds=self.scheduler_claim_interval_seconds,
+            claim_batch_size=self.scheduler_claim_batch_size,
+            dispatch_timeout_seconds=self.scheduler_dispatch_timeout_seconds,
+            aging_interval_seconds=self.scheduler_aging_interval_seconds,
+            max_skip=self.scheduler_max_skip,
+            pool_weight=self.scheduler_pool_weight,
+            fit_weight=self.scheduler_fit_weight,
+            queue_weight=self.scheduler_queue_weight,
+            data_locality_weight=self.scheduler_data_locality_weight,
+        )
+
+    @property
+    def reconciler_config(self) -> ReconcilerConfig:
+        return ReconcilerConfig(
+            interval_seconds=self.reconciler_interval_seconds,
+            dispatch_stale_seconds=self.reconciler_dispatch_stale_seconds,
+            collect_stale_seconds=self.reconciler_collect_stale_seconds,
+            cluster_heartbeat_timeout_seconds=self.reconciler_cluster_heartbeat_timeout_seconds,
+        )
+
+    @property
+    def executor_config(self) -> ExecutorConfig:
+        return ExecutorConfig(
+            url=self.executor_url,
+            token=self.executor_token.get_secret_value(),
+            poll_seconds=self.executor_poll_seconds,
+            heartbeat_seconds=self.executor_heartbeat_seconds,
+            workspace_root=self.executor_workspace_root,
+        )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """进程级单例配置。测试中用 ``get_settings.cache_clear()`` 重置。"""
+    return Settings()

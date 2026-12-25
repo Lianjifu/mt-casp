@@ -1,0 +1,83 @@
+# 单实例部署：Postgres + 控制平面四个进程（同镜像，单副本）。
+# 外部依赖仅数据库；消息总线用进程内实现，对象存储写本地卷。
+# 需要多实例扩容时再接入 RabbitMQ / S3（见 backend/.env.example 的 backend 开关）。
+
+name: mtcasp
+
+x-app: &app
+  build:
+    context: ../../backend
+    dockerfile: ../deploy/docker/Dockerfile
+  image: mtcasp-controlplane:0.1.0
+  environment: &app-env
+    MTCASP_ENV: local
+    MTCASP_LOG_LEVEL: INFO
+    MTCASP_LOG_FORMAT: json
+    MTCASP_BUS_BACKEND: memory
+    MTCASP_STORAGE_BACKEND: local
+    MTCASP_STORAGE_LOCAL_ROOT: /data/objects
+    MTCASP_DB_HOST: postgres
+    MTCASP_DB_PORT: "5432"
+    MTCASP_DB_NAME: mtcasp
+    MTCASP_DB_USER: mtcasp
+    MTCASP_DB_PASSWORD: mtcasp
+    MTCASP_JWT_SECRET: change-me-in-production
+    MTCASP_EXECUTOR_TOKEN: change-me
+  volumes:
+    - objects:/data/objects
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mtcasp
+      POSTGRES_USER: mtcasp
+      POSTGRES_PASSWORD: mtcasp
+    ports:
+      # 宿主机端口可配（默认 5433，避开本机常用的 5432）；容器内始终为 5432
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mtcasp -d mtcasp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # 迁移只在 api 启动前执行一次
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *app
+    command: ["python", "-m", "mtcasp.entrypoints.api"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "mtcasp.entrypoints.scheduler"]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "mtcasp.entrypoints.worker"]
+
+  reconciler:
+    <<: *app
+    command: ["python", "-m", "mtcasp.entrypoints.reconciler"]
+
+volumes:
+  pgdata:
+  objects:
