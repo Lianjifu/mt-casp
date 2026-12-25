@@ -357,16 +357,29 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | INF-02 | ✅ 已验证 | `src/mtcasp/settings.py` |
 | INF-03 | ✅ 已验证 | `infrastructure/observability/logging.py`、`interfaces/api/middleware.py` |
 | INF-04 | ✅ 已验证 | `infrastructure/db/engine.py`、`db/base.py` |
-| INF-05 | ✅ 已验证 | `alembic.ini`、`migrations/env.py`、`migrations/versions/0001_core_identity.py` |
+| INF-05 | ✅ 已验证 | `alembic.ini`、`migrations/env.py`、`migrations/versions/0001~0002` |
+| INF-06 | ✅ 已验证 | 配置的 Secret 加载与生产环境强制校验（含 JWT 密钥 ≥32 字节） |
 | INF-07 | ✅ 已验证 | `deploy/docker/Dockerfile`、`deploy/compose/docker-compose.yml` |
 | INF-08 | ✅ 已验证 | `entrypoints/{api,scheduler,worker,reconciler}.py`、`entrypoints/runner.py` |
 | INF-09 | ✅ 已验证 | `infrastructure/messaging/bus.py`（内存实现 + 可选 RabbitMQ） |
 | INF-10 | ✅ 已验证 | `infrastructure/object_storage/client.py`（本地文件 + 可选 S3） |
-| INF-11 / INF-12 | ✅ 已验证 | `.github/workflows/ci.yml`、`backend/README.md` |
+| INF-11 | ✅ 已验证 | `.github/workflows/ci.yml`（含集成测试与契约校验） |
+| INF-12 | ✅ 已验证 | `tools/export_openapi.py`、`backend/openapi.json` 入库并由 CI 校验同步 |
 | DB-01 | ✅ 已验证 | `domain/enums.py`（全部枚举 + 与文档一致性测试） |
+| DB-02 | ✅ 已验证 | `domain/tenant/entities.py`（租户/用户/成员/项目的纯领域模型） |
 | DB-07 | ✅ 已验证 | `domain/job/state_machine.py`（状态迁移表 + 测试） |
-| DB-08（第一部分） | ✅ 已验证 | `infrastructure/db/models.py` + 迁移 `0001`（租户/用户/成员/项目/项目成员） |
-| API-01 | ✅ 已验证 | `interfaces/api/app.py`、`errors.py`（统一错误体 + request_id） |
+| DB-08 | ✅ 已验证 | `infrastructure/db/models.py` + 迁移 `0001`、`0002` |
+| DB-13 | ✅ 已验证 | `interfaces/api/schemas.py`（对外数据模型，不泄漏内部字段） |
+| DB-15 | ✅ 已验证 | `db/base.py` 时间戳 Mixin + `projects.version` 乐观锁 |
+| DB-17 | ✅ 已验证 | `admin_data_grants` 表与 `DataGrantRepository`（平台管理员数据授权） |
+| API-01 | ✅ 已验证 | `interfaces/api/app.py`、`errors.py`、`domain/errors.py`（领域异常→HTTP 翻译） |
+| API-02 | ✅ 已验证 | `interfaces/api/security.py`、`infrastructure/security/password.py`、刷新令牌落库轮换 |
+| API-03 | ✅ 已验证 | `interfaces/api/deps.py`（租户上下文，接受 slug 或 UUID） |
+| API-04 | ✅ 已验证 | `domain/tenant/rbac.py`（能力集合 + 优先级链） |
+| API-05 | ✅ 已验证 | `interfaces/api/pagination.py`（游标分页） |
+| API-06 | ✅ 已验证 | `interfaces/api/routers/projects.py`（项目 CRUD + 成员管理 + 乐观锁更新） |
+| API-18 | ✅ 已验证 | `GET /api/v1/auth/me`（返回能力集合，前端不硬编码角色） |
+| API-19 | ✅ 已验证 | `tools/export_openapi.py` + `backend/openapi.json` |
 | API-21 | ✅ 已验证 | `interfaces/api/routers/health.py`（`/healthz` `/readyz`） |
 
 **验证结果**（本机实测）
@@ -374,13 +387,15 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | 检查 | 结果 |
 | --- | --- |
 | `ruff check .` | All checks passed |
-| `ruff format --check .` | 44 files already formatted |
-| `mypy`（strict） | Success: no issues found in 30 source files |
-| `pytest` | 40 passed |
-| `alembic upgrade head` | 5 张表 + alembic_version 建出 |
-| `alembic downgrade base` → `upgrade head` | 往返成功（降级后仅剩 alembic_version） |
+| `ruff format --check .` | 66 files already formatted |
+| `mypy`（strict） | Success: no issues found in 46 source files |
+| `pytest -m "not integration"` | 68 passed |
+| `pytest -m integration` | 12 passed（真实 PostgreSQL） |
+| `alembic upgrade head` | 7 张业务表 + alembic_version 建出 |
+| `alembic downgrade base` → `upgrade head` | 往返成功 |
 | `alembic check`（ORM 与迁移漂移） | No new upgrade operations detected |
-| API 冒烟 | `/healthz` 200 带 `X-Request-Id`；`/readyz` ready；404 返回统一错误体；`/openapi.json` 可生成 |
+| API 冒烟 | 登录 → 建项目 → 列表 → `auth/me` 全通；无令牌 401；跨租户 404；乐观锁冲突 409 |
+| OpenAPI 契约 | 11 个路径，已入库 `backend/openapi.json`，CI 校验同步 |
 | 三进程生命周期 | scheduler / worker / reconciler 启动后收到 SIGTERM 均优雅退出 |
 
 **验证中发现并修复的缺陷**（说明人工复核确有价值）
@@ -393,6 +408,27 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 6. JSONB 列用 `default=dict` 在 mypy strict 下报泛型缺失 → 改为 `server_default`。
 7. RabbitMQ 实现未声明队列就 `basic_get`，且每次轮询新建 channel。已修。
 8. `readyz` 测试断言过严（本地有库时会假失败）→ 改为接受 200/503 两种。
+
+**补齐 B1 认证与权限时发现并修复的缺陷**
+
+9. `tenants.settings` 是 JSONB 且只有服务端默认值 → SQLAlchemy 插入 `NULL` 触发 NOT NULL 违约。
+   JSON 类型不走服务端默认值，必须同时给 Python 侧默认值。已修。
+10. 仓储层把所有 `IntegrityError` 都报成"标识已存在" → NOT NULL、外键等错误被误报成重复。
+    已改为只把唯一约束冲突（SQLSTATE 23505）翻译成 `DuplicateError`，其余原样抛出。
+11. 领域异常定义在接口层 → 基础设施层反向依赖 Web 层错误类型。
+    已抽到 `domain/errors.py`，接口层统一翻译成 HTTP 错误。
+12. 平台管理员数据授权原本打算"有管理员身份即放行" → 真实安全缺口。
+    已补 `admin_data_grants` 表与仓储，无授权记录则拿不到科研数据能力。
+13. PyJWT 提示 HMAC 密钥短于 32 字节（RFC 7518 §3.2）→ 生产环境已强制校验密钥长度。
+14. `str(engine.url)` 会把密码渲染成 `***` → 测试用该串连接必然认证失败。已改用
+    `render_as_string(hide_password=False)`。
+15. 测试逐模块替换 `get_settings` 引用，漏掉 token 服务那一份 → 密钥与数据库指向不一致。
+    已改为设置环境变量后清缓存，所有模块拿到同一份配置。
+16. `alembic/env.py` 无条件用应用配置覆盖连接串 → 测试与运维脚本无法指定库。已改为显式传入优先。
+17. `X-Tenant-Id` 只接受 UUID → 前端要传 GUID 不可读。已改为同时接受租户标识（slug）。
+18. FastAPI 204 响应不允许带请求体 → 登出接口改为 200 + `{"revoked": true}`。
+19. 集成测试未隔离数据（固定 slug/邮箱撞唯一约束）→ 已加自动清理，并改用唯一标识。
+20. 应用引擎连接池未释放 → GC 时触发 `ResourceWarning`（在 `filterwarnings=error` 下判失败）。已修。
 
 **lint 配置调整**：RUF001/002/003（全角标点误报，中文技术文档正常书写）已加入忽略；`BLE` 规则启用以约束宽泛异常捕获。
 

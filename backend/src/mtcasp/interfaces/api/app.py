@@ -10,10 +10,19 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from mtcasp.domain.errors import (
+    ConcurrentModificationError as DomainConcurrentModification,
+)
+from mtcasp.domain.errors import (
+    DuplicateError as DomainDuplicate,
+)
+from mtcasp.domain.errors import (
+    NotFoundError as DomainNotFound,
+)
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.interfaces.api.errors import ErrorCode, ErrorDetail, ErrorResponse, PlatformError
 from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
-from mtcasp.interfaces.api.routers import health
+from mtcasp.interfaces.api.routers import auth, health, projects
 from mtcasp.settings import Settings, get_settings
 
 logger = get_logger(__name__)
@@ -80,6 +89,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             details=exc.details,
         )
 
+    @app.exception_handler(DomainNotFound)
+    async def _handle_domain_not_found(request: Request, exc: DomainNotFound) -> JSONResponse:
+        return _error_response(
+            request, code=ErrorCode.NOT_FOUND, message=exc.message, status_code=404
+        )
+
+    @app.exception_handler(DomainDuplicate)
+    async def _handle_domain_duplicate(request: Request, exc: DomainDuplicate) -> JSONResponse:
+        return _error_response(
+            request, code=ErrorCode.IDEMPOTENCY_KEY_CONFLICT, message=exc.message, status_code=409
+        )
+
+    @app.exception_handler(DomainConcurrentModification)
+    async def _handle_concurrent_modification(
+        request: Request, exc: DomainConcurrentModification
+    ) -> JSONResponse:
+        return _error_response(
+            request,
+            code=ErrorCode.CONCURRENT_MODIFICATION,
+            message=exc.message,
+            status_code=409,
+        )
+
     @app.exception_handler(RequestValidationError)
     async def _handle_validation_error(
         request: Request, exc: RequestValidationError
@@ -114,5 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(health.router, prefix=API_PREFIX)
+    app.include_router(auth.router)
+    app.include_router(projects.router)
 
     return app

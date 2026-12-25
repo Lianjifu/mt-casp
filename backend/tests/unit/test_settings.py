@@ -37,12 +37,24 @@ def test_production_rejects_default_secrets() -> None:
 def test_production_accepts_explicit_secrets() -> None:
     settings = Settings(
         env="production",
-        jwt_secret="real-jwt-secret",
+        jwt_secret="real-jwt-secret-that-is-long-enough-32b",
         db_password="real-db-password",
         executor_token="real-executor-token",
         s3_secret_key="real-s3-secret",
     )
-    assert settings.api_config.jwt_secret == "real-jwt-secret"
+    assert settings.api_config.jwt_secret == "real-jwt-secret-that-is-long-enough-32b"
+
+
+def test_production_rejects_short_jwt_secret() -> None:
+    """HS256 要求密钥至少 32 字节，短密钥必须被拒绝。"""
+    with pytest.raises(ValidationError):
+        Settings(
+            env="production",
+            jwt_secret="short-secret",
+            db_password="real-db-password",
+            executor_token="real-executor-token",
+            s3_secret_key="real-s3-secret",
+        )
 
 
 def test_cors_origins_are_split() -> None:

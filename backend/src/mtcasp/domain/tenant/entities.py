@@ -1,0 +1,73 @@
+"""领域模型：租户、用户、成员、项目。
+
+纯 dataclass，不依赖 ORM 与 Web 框架；ORM 行到领域对象的转换在
+``infrastructure/db/repositories`` 中完成。
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from mtcasp.domain.enums import ProjectRole, TenantRole
+
+
+@dataclass(frozen=True, slots=True)
+class Tenant:
+    """租户：平台内资源隔离的第一层。"""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: str = "ACTIVE"
+    settings: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class User:
+    """用户：全局身份，租户内身份由 Membership 表达。"""
+
+    id: uuid.UUID
+    email: str
+    display_name: str
+    is_platform_admin: bool = False
+    status: str = "ACTIVE"
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Membership:
+    """用户在租户内的角色。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    user_id: uuid.UUID
+    role: TenantRole
+    status: str = "ACTIVE"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMember:
+    """项目成员。"""
+
+    project_id: uuid.UUID
+    user_id: uuid.UUID
+    role: ProjectRole
+
+
+@dataclass(frozen=True, slots=True)
+class Project:
+    """项目：租户内的协作与数据边界。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    slug: str
+    name: str
+    owner_user_id: uuid.UUID
+    description: str | None = None
+    status: str = "ACTIVE"
+    version: int = 1
+    created_at: datetime | None = None

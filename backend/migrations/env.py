@@ -15,8 +15,11 @@ from mtcasp.settings import get_settings
 config = context.config
 settings = get_settings()
 
-if config.config_file_name is not None:
-    config.set_main_option("sqlalchemy.url", settings.db_config.dsn)
+# 默认用应用配置里的连接串；但显式传入的 URL 优先（测试与一次性运维脚本用）
+configured_url = config.get_main_option("sqlalchemy.url", "")
+if not configured_url or configured_url.startswith("driver://"):
+    configured_url = settings.db_config.dsn
+config.set_main_option("sqlalchemy.url", configured_url)
 
 target_metadata = Base.metadata
 

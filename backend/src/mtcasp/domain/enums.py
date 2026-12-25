@@ -81,6 +81,20 @@ class ProjectRole(StrEnum):
     VIEWER = "VIEWER"
 
 
+class GroupRole(StrEnum):
+    """课题组内角色。课题组是授权维度，不是数据隔离边界。"""
+
+    LEADER = "LEADER"
+    MEMBER = "MEMBER"
+
+
+class SharedPermission(StrEnum):
+    """跨课题组共享项目时的权限级别。"""
+
+    VIEW = "VIEW"
+    WRITE = "WRITE"
+
+
 class ServiceRole(StrEnum):
     """服务账号角色。"""
 

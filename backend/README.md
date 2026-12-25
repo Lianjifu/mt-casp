@@ -16,6 +16,14 @@ curl http://localhost:8000/readyz
 compose 只依赖 Postgres：消息总线走进程内实现，对象存储写本地卷 `objects`。
 四个进程共用同一镜像、单副本运行，需要扩容时再接入 RabbitMQ / S3。
 
+首次使用需要造一个可登录的账号（迁移只管结构，演示数据由显式命令生成）：
+
+```bash
+cd backend
+python -m mtcasp.tools.seed --tenant demo --email admin@example.com \
+    --password 'ChangeMe123!' --admin --project dft --project-name "第一性原理"
+```
+
 ## 本地开发
 
 ```bash
@@ -40,6 +48,7 @@ python -m mtcasp.entrypoints.api
 | `src/mtcasp/infrastructure/` | 框架与外部依赖实现 | 实现 domain 定义的 Protocol |
 | `src/mtcasp/interfaces/` | HTTP 协议转换 | 不写业务分支 |
 | `src/mtcasp/entrypoints/` | 四个进程入口 | 只做装配与生命周期 |
+| `src/mtcasp/tools/` | 运维与开发工具 | 种子数据、契约导出 |
 | `migrations/` | Alembic 迁移 | 每次变更一个版本，禁止改历史 |
 | `tests/` | 单元 / 集成 / 端到端 | `domain` 层零 mock |
 
@@ -55,21 +64,28 @@ python -m mtcasp.entrypoints.api
 跨进程事件以数据库为准：Worker 轮询 `outbox_events` / `executor_commands` 领取工作，
 进程内消息总线只承担同进程唤醒，不作为跨进程投递通道。
 
+## 已实现的能力
+
+| 能力 | 说明 |
+| --- | --- |
+| 认证 | 账号密码登录、访问令牌（JWT，15 分钟）、刷新令牌轮换与吊销、登出 |
+| 租户上下文 | `X-Tenant-Id` 接受租户标识（slug）或 UUID；跨租户访问一律 404 |
+| 权限 | 角色→能力映射（ADR-5 优先级链），每次请求重算；平台管理员访问科研数据需独立授权 |
+| 项目 | 创建 / 列表（游标分页）/ 详情 / 更新（乐观锁）/ 成员管理 |
+| 基础设施 | 配置与日志、request_id 贯穿、统一错误体、迁移链、单实例 Compose、CI |
+
 ## 命令
 
 ```bash
 ruff check . && ruff format --check .   # 静态检查与格式
 mypy                                   # 严格类型检查（domain 层零 Any）
-pytest                                 # 单元测试
+pytest -m "not integration"            # 单元测试
+pytest -m integration                   # 集成测试（需要 PostgreSQL）
 alembic upgrade head                   # 迁移
-alembic downgrade -1                   # 回滚（迁移必须可往返）
+alembic downgrade base                 # 回滚（迁移必须可往返）
+alembic check                          # ORM 与迁移是否漂移
+python -m mtcasp.tools.export_openapi openapi.json   # 导出契约（CI 会校验其与代码同步）
 ```
 
-## 当前实现范围
-
-框架已就绪：分层结构、配置加载、结构化日志与 request_id 贯穿、统一错误体、数据库引擎与
-会话边界、Alembic 迁移链、进程内消息总线、本地文件对象存储、四个进程入口与优雅停机、
-健康探针、基础测试。
-
-领域功能按 [../docs/04-backend-tasklist.md](../docs/04-backend-tasklist.md) 逐条实现，
-当前已完成的部分在迁移 `0001_core_identity`（租户、用户、成员、项目、项目成员）。
+集成测试默认用 testcontainers 起库；也可用 `MTCASP_TEST_DATABASE_URL` 指定现成的库
+（**会先删掉平台自己的表再由迁移重建**，只用于测试库）。

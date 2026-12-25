@@ -234,6 +234,9 @@ class Settings(BaseSettings):
         for name, value in actual.items():
             if value == defaults[name]:
                 raise ValueError(f"生产环境必须显式配置 {name}")
+        # HS256 要求密钥至少 32 字节（RFC 7518 §3.2），短密钥会削弱签名强度
+        if len(actual["jwt_secret"].encode()) < 32:
+            raise ValueError("生产环境的 jwt_secret 至少需要 32 字节")
         return self
 
     # ---- 按子系统聚合 ----

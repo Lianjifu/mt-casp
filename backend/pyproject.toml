@@ -11,6 +11,7 @@ dependencies = [
     "alembic>=1.14,<1.15",
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.6,<3",
+    "PyJWT>=2.10,<3",
     "structlog>=24.4,<25",
     "httpx>=0.27,<0.29",
     "prometheus-client>=0.21,<1",
@@ -64,6 +65,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B011"]
 "migrations/**" = ["E501"]
+"src/mtcasp/tools/**" = ["T201"]   # CLI 工具需要向终端输出结果
 
 [tool.ruff.lint.isort]
 known-first-party = ["mtcasp"]

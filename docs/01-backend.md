@@ -776,12 +776,27 @@ Attempt 与 Job 分离的目的：重试产生新 Attempt 行，旧 Attempt 保�
 
 ### 4.2 主要端点
 
+**认证**
+
+```
+POST   /api/v1/auth/login      账号密码登录 → 访问令牌 + 刷新令牌
+POST   /api/v1/auth/refresh    刷新令牌轮换（旧令牌立即作废，防重放）
+POST   /api/v1/auth/logout     吊销刷新令牌（幂等）
+GET    /api/v1/auth/me         当前用户、所属租户与在当前租户下的能力集合
+```
+
+- 访问令牌为 JWT（HS256），默认 15 分钟；刷新令牌落库（`refresh_tokens`），支持轮换与吊销。
+- 租户上下文来自 `X-Tenant-Id` 请求头，**接受租户标识（slug）或 UUID**；未指定时取用户的第一个租户身份。
+- `GET /api/v1/auth/me` 下发能力集合（`capabilities`），前端据此渲染菜单与按钮，**不硬编码角色规则**。
+- 平台管理员访问科研数据需 `admin_data_grants` 独立授权，无授权则能力集合中不含文件与项目内容。
+
 **项目**
 
 ```
 POST   /api/v1/projects                      创建项目
 GET    /api/v1/projects?cursor=&limit=       项目列表（租户内）
 GET    /api/v1/projects/{project_id}         项目详情
+PATCH  /api/v1/projects/{project_id}         更新项目（乐观锁，请求带 version）
 GET    /api/v1/projects/{project_id}/members 成员列表
 POST   /api/v1/projects/{project_id}/members 添加成员
 DELETE /api/v1/projects/{project_id}/members/{user_id}

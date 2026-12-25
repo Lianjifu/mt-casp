@@ -2,6 +2,9 @@
 
 所有对外错误都收敛为 ``{"error": {"code", "message", "details", "request_id"}}`` 结构，
 前端按 ``code`` 分流处理。
+
+领域异常（``domain/errors.py``）由应用层翻译成这里的 HTTP 错误，
+接口层不直接依赖基础设施层的异常类型。
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ class ErrorCode(StrEnum):
     """对外错误码。"""
 
     VALIDATION_ERROR = "VALIDATION_ERROR"
+    UNAUTHORIZED = "UNAUTHORIZED"
     TENANT_FORBIDDEN = "TENANT_FORBIDDEN"
     PROJECT_FORBIDDEN = "PROJECT_FORBIDDEN"
     NOT_FOUND = "NOT_FOUND"
@@ -81,6 +85,11 @@ class NotFoundError(PlatformError):
 class ForbiddenError(PlatformError):
     def __init__(self, message: str = "无权访问该资源") -> None:
         super().__init__(message, code=ErrorCode.TENANT_FORBIDDEN, status_code=403)
+
+
+class UnauthorizedError(PlatformError):
+    def __init__(self, message: str = "未认证或令牌已失效") -> None:
+        super().__init__(message, code=ErrorCode.UNAUTHORIZED, status_code=401)
 
 
 class ConflictError(PlatformError):
