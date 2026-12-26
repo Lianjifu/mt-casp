@@ -46,7 +46,9 @@ export function UsagePage() {
   const [groupBy, setGroupBy] = useState<'PROJECT' | 'JOB' | 'MONTH'>('PROJECT')
 
   const projects = useProjects()
-  const timeWindow = rangeOf(rangeKey, custom)
+  // 时间窗必须稳定——每次渲染都重新算 dayjs() 会得到新的时间戳，
+  // query key 随之变化，用量接口会被无限重取。
+  const timeWindow = useMemo(() => rangeOf(rangeKey, custom), [rangeKey, custom])
   const usage = useUsage({ project_id: projectId, from: timeWindow.from, to: timeWindow.to, group_by: groupBy })
   const records = useUsageRecords({ project_id: projectId, from: timeWindow.from, to: timeWindow.to, limit: 100 })
   const cost = useUsageCost({ project_id: projectId })

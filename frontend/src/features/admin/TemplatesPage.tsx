@@ -27,7 +27,10 @@ export function TemplatesPage() {
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm<PublishForm>()
   const applications = useApplications()
-  const versions = useApplicationVersions(form.getFieldValue('application_version_id'))
+  // 选中的软件单独存状态——Form 里的字段在 Modal 关闭时是未挂载的，
+  // 直接读 form.getFieldValue() 拿不到值，还会触发 rc-field-form 的未连接告警。
+  const [applicationId, setApplicationId] = useState<string | undefined>()
+  const versions = useApplicationVersions(applicationId)
 
   const columns: ColumnsType<{ id: string; name: string; version: number; tenant_id: string | null }> = [
     { title: '模板', dataIndex: 'name', key: 'name' },
@@ -106,7 +109,10 @@ export function TemplatesPage() {
             <Select
               showSearch
               placeholder="选择软件"
-              onChange={(value) => form.setFieldsValue({ application_version_id: value })}
+              onChange={(value) => {
+                setApplicationId(value)
+                form.setFieldsValue({ application_version_id: undefined })
+              }}
               options={(applications.data ?? []).map((application) => ({
                 value: application.id,
                 label: application.name,

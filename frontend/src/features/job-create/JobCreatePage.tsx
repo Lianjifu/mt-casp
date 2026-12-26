@@ -6,9 +6,12 @@
  *
  * 错误按错误码分流：配额不足回 Step4，参数不合法回 Step3，
  * 幂等冲突给出"查看已有任务"的入口。
+ *
+ * **参数不放进向导的 Form**——字段随步骤切换卸载，值会丢；
+ * 参数由 Step3 自己持有并实时回传给草稿。
  */
 
-import { App, Button, Card, Form, Steps, Typography } from 'antd'
+import { App, Button, Card, Steps, Typography } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -17,6 +20,7 @@ import { useTemplate } from '@/api/catalog'
 import { useQuotas } from '@/api/quotas'
 import { useSubmitJob } from '@/api/jobs'
 import { useProjects } from '@/api/projects'
+import { parseTemplateSpec } from '@/api/templateSpec'
 import { PageHeader } from '@/components/common/PageHeader'
 import { type ResourceSpec } from '@/components/forms/ResourceSlider'
 import { useJobDraftStore } from '@/store/jobDraft'
@@ -34,7 +38,6 @@ const DEFAULT_RESOURCE: ResourceSpec = {
 }
 
 export function JobCreatePage() {
-  const [form] = Form.useForm()
   const navigate = useNavigate()
   const { message } = App.useApp()
   const [params] = useSearchParams()
@@ -65,25 +68,22 @@ export function JobCreatePage() {
     [projects.data, draft.projectId],
   )
 
-  const spec = (template.data?.spec ?? {}) as {
-    properties?: Record<string, unknown>
-    required_inputs?: string[]
-  }
-  const requiredInputs = spec.required_inputs ?? []
+  const spec = useMemo(
+    () => parseTemplateSpec(template.data?.spec),
+    [template.data?.spec],
+  )
+  const missingInputs = spec.requiredInputs.filter((role) => !draft.inputs[role])
 
   const inputsList = Object.entries(draft.inputs).map(([role, file]) => ({
     role,
     filename: file.filename,
   }))
 
-  const missingInputs = requiredInputs.filter((role) => !draft.inputs[role])
-
   async function handleSubmit() {
-    const values = form.getFieldsValue()
     const payload = {
       project_id: draft.projectId as string,
       template_version_id: draft.templateVersionId as string,
-      parameters: values,
+      parameters: draft.parameters,
       resource_request: {
         cpu_cores: resource.cpu_cores,
         mem_mb: resource.mem_mb,
@@ -121,14 +121,8 @@ export function JobCreatePage() {
       return
     }
     if (error.code === 'VALIDATION_ERROR') {
-      const issues = error.details['issues']
-      if (Array.isArray(issues) && issues.length > 0) {
-        setStep(2)
-        message.error('参数或输入文件不满足模板要求')
-        return
-      }
       setStep(2)
-      message.error(error.message)
+      message.error('参数或输入文件不满足模板要求')
       return
     }
     if (error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
@@ -143,13 +137,15 @@ export function JobCreatePage() {
     templateName: template.data?.name ?? '—',
     templateVersion: template.data?.version ?? 0,
     applicationVersionId: template.data?.application_version_id ?? '—',
-    parameters: (form.getFieldsValue() ?? {}) as Record<string, unknown>,
+    parameters: draft.parameters,
     inputs: inputsList,
     resource,
     quota: quotas.data,
   }
 
+  // 第 3 步是资源规格，没有额外的准入条件——第 4 步提交时后端还会再校验一次
   const canNext =
+    step === 3 ||
     (step === 0 && Boolean(draft.projectId)) ||
     (step === 1 && Boolean(draft.templateVersionId)) ||
     (step === 2 && missingInputs.length === 0)
@@ -163,7 +159,6 @@ export function JobCreatePage() {
           <Button
             onClick={() => {
               resetDraft()
-              form.resetFields()
               setResource(DEFAULT_RESOURCE)
               setStep(0)
             }}
@@ -185,36 +180,32 @@ export function JobCreatePage() {
           ]}
           style={{ marginBottom: 24 }}
         />
-        <Form form={form} layout="vertical">
-          {step === 0 ? (
-            <StepProject
-              value={draft.projectId}
-              onChange={(projectId) => setDraft({ projectId })}
-            />
-          ) : null}
-          {step === 1 ? (
-            <StepTemplate
-              value={draft.templateVersionId}
-              onChange={(templateVersionId) => setDraft({ templateVersionId })}
-            />
-          ) : null}
-          {step === 2 ? (
-            <StepInputs
-              projectId={draft.projectId}
-              template={template.data}
-              inputs={draft.inputs}
-              onInputsChange={(inputs) => setDraft({ inputs })}
-            />
-          ) : null}
-          {step === 3 ? (
-            <StepResources
-              value={resource}
-              onChange={setResource}
-              quota={quotas.data}
-            />
-          ) : null}
-          {step === 4 ? <StepConfirm summary={summary} /> : null}
-        </Form>
+        {step === 0 ? (
+          <StepProject
+            value={draft.projectId}
+            onChange={(projectId) => setDraft({ projectId })}
+          />
+        ) : null}
+        {step === 1 ? (
+          <StepTemplate
+            value={draft.templateVersionId}
+            onChange={(templateVersionId) => setDraft({ templateVersionId })}
+          />
+        ) : null}
+        {step === 2 ? (
+          <StepInputs
+            projectId={draft.projectId}
+            template={template.data}
+            inputs={draft.inputs}
+            onInputsChange={(inputs) => setDraft({ inputs })}
+            parameters={draft.parameters}
+            onParametersChange={(parameters) => setDraft({ parameters })}
+          />
+        ) : null}
+        {step === 3 ? (
+          <StepResources value={resource} onChange={setResource} quota={quotas.data} />
+        ) : null}
+        {step === 4 ? <StepConfirm summary={summary} /> : null}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 24 }}>
           <Button disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>
             上一步

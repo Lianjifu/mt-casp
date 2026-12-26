@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api, type Schemas } from './client'
+import { api, ApiError, type Schemas } from './client'
 import { type Page, queryKeys } from './common'
 
 export type TenantCreate = Schemas['TenantCreate']
@@ -129,7 +129,17 @@ export function usePools(clusterId: string | undefined) {
 export function useAdminQuota(tenantId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.adminQuotas(tenantId ?? ''),
-    queryFn: () => fetchAdminQuota(tenantId as string),
+    queryFn: async () => {
+      try {
+        return await fetchAdminQuota(tenantId as string)
+      } catch (error) {
+        // 租户还没配过额度时后端返回 404——那是「未配置」，不是错误
+        if (error instanceof ApiError && error.status === 404) {
+          return null
+        }
+        throw error
+      }
+    },
     enabled: Boolean(tenantId),
     staleTime: 30_000,
   })

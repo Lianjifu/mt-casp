@@ -62,10 +62,12 @@ function row(
           step={step}
           value={value}
           onChange={(next) => onChange(next ?? min)}
-          addonAfter={unit}
           style={{ width: '100%' }}
           status={over ? 'error' : undefined}
         />
+        <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
+          {unit}
+        </Typography.Text>
       </Col>
     </Row>
   )

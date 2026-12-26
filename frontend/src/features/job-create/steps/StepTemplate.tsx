@@ -9,6 +9,7 @@ import { Alert, Card, Col, Empty, List, Row, Space, Tag, Typography } from 'antd
 import { useState } from 'react'
 
 import { useApplications, useTemplates } from '@/api/catalog'
+import { parseTemplateSpec } from '@/api/templateSpec'
 
 interface StepTemplateProps {
   value: string | null
@@ -80,14 +81,11 @@ export function StepTemplate({ value, onChange }: StepTemplateProps) {
           ) : (
             <Space direction="vertical" style={{ width: '100%' }}>
               {templateItems.map((template) => {
-                const spec = (template.spec ?? {}) as {
-                  properties?: Record<string, { title?: string; type?: string }>
-                  required_inputs?: string[]
-                }
-                const params = Object.entries(spec.properties ?? {}).map(
+                const spec = parseTemplateSpec(template.spec)
+                const params = Object.entries(spec.schema.properties ?? {}).map(
                   ([key, prop]) => prop.title ?? key,
                 )
-                const requiredInputs = spec.required_inputs ?? []
+                const requiredInputs = spec.requiredInputs
                 return (
                   <Card
                     key={template.id}

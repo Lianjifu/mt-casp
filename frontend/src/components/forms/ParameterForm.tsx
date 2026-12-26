@@ -54,7 +54,6 @@ function renderInput(name: string, prop: PropertySchema): ReactNode {
         max={prop.maximum ?? prop.exclusiveMaximum}
         step={type === 'integer' ? 1 : undefined}
         placeholder={prop.title ?? name}
-        addonAfter={prop.unit}
       />
     )
   }
@@ -104,15 +103,4 @@ export function ParameterForm({ schema }: { schema?: ParameterSchema | null }) {
       ))}
     </>
   )
-}
-
-/** 从 Schema 里取出参数默认值——向导的初值。 */
-export function defaultParameters(schema?: ParameterSchema | null): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  for (const [name, prop] of Object.entries(schema?.properties ?? {})) {
-    if (prop.default !== undefined) {
-      result[name] = prop.default
-    }
-  }
-  return result
 }

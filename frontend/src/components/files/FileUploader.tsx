@@ -8,8 +8,8 @@
  * 不能等到集群上校验时才暴露。
  */
 
-import { InboxOutlined } from '@ant-design/icons'
-import { Alert, Button, Progress, Space, Typography, Upload } from 'antd'
+import { InboxOutlined, PlusOutlined } from '@ant-design/icons'
+import { Alert, Button, Input, Progress, Space, Typography, Upload } from 'antd'
 import type { UploadProps } from 'antd'
 import { useState } from 'react'
 
@@ -50,8 +50,11 @@ export function FileUploader({
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string>('')
   const [role, setRole] = useState<string>('')
+  // 模板没声明必需输入时，角色得由用户自己起名——否则上传器永远选不出角色
+  const [customRole, setCustomRole] = useState('')
 
   const missing = requiredRoles.filter((item) => !value[item])
+  const roles = [...new Set([...requiredRoles, ...Object.keys(value), ...(customRole ? [customRole] : [])])]
 
   async function handleUpload(file: File): Promise<void> {
     if (!role) {
@@ -121,7 +124,7 @@ export function FileUploader({
       ) : null}
       {uploading ? <Progress percent={progress} size="small" /> : null}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {[...new Set([...requiredRoles, ...Object.keys(value)])].map((item) => (
+        {roles.map((item) => (
           <Button
             key={item}
             type={role === item ? 'primary' : 'default'}
@@ -131,6 +134,32 @@ export function FileUploader({
             {value[item] ? ` ✓ ${value[item]?.filename}` : ''}
           </Button>
         ))}
+        <Input
+          size="small"
+          style={{ width: 180 }}
+          placeholder="自定义角色"
+          value={customRole}
+          onChange={(event) => setCustomRole(event.target.value)}
+          onPressEnter={() => {
+            const trimmed = customRole.trim()
+            if (trimmed) {
+              setRole(trimmed)
+            }
+          }}
+          suffix={
+            <Button
+              size="small"
+              type="text"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                const trimmed = customRole.trim()
+                if (trimmed) {
+                  setRole(trimmed)
+                }
+              }}
+            />
+          }
+        />
       </div>
       <Upload.Dragger {...uploadProps} disabled={uploading || !role}>
         <p className="ant-upload-drag-icon">

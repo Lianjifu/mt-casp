@@ -21,12 +21,26 @@ interface AuthState {
   capabilities: string[]
   /** 令牌过期时刻（毫秒时间戳） */
   expiresAt: number | null
+  /**
+   * 会话状态。
+   *
+   * `unknown` 表示还没判定过——页面刚加载时令牌可能还在 sessionStorage 里，
+   * 要等 `/auth/me` 回来才知道能不能进。此时守卫不能直接跳登录页。
+   */
+  sessionState: 'unknown' | 'authenticated' | 'anonymous'
   setSession: (payload: {
     user: UserSummary
     tenants: TenantSummary[]
     capabilities: string[]
     currentTenantId: string | null
     tokens?: { access_token: string; refresh_token?: string; expires_in?: number }
+  }) => void
+  /** 用 `/auth/me` 的结果恢复会话——刷新页面后 store 是空的，靠它补回来。 */
+  restoreSession: (payload: {
+    user: UserSummary
+    tenants: TenantSummary[]
+    capabilities: string[]
+    currentTenantId: string | null
   }) => void
   setCurrentTenant: (tenantId: string) => void
   logout: () => void
@@ -38,6 +52,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   currentTenantId: null,
   capabilities: [],
   expiresAt: null,
+  sessionState: 'unknown',
 
   setSession: (payload) => {
     if (payload.tokens) {
@@ -56,6 +71,22 @@ export const useAuthStore = create<AuthState>((set) => ({
       expiresAt: payload.tokens?.expires_in
         ? Date.now() + payload.tokens.expires_in * 1000
         : null,
+      sessionState: 'authenticated',
+    })
+  },
+
+  restoreSession: (payload) => {
+    const currentTenantId =
+      payload.currentTenantId ?? payload.tenants[0]?.id ?? null
+    if (currentTenantId) {
+      setTenantId(currentTenantId)
+    }
+    set({
+      user: payload.user,
+      tenants: payload.tenants,
+      currentTenantId,
+      capabilities: payload.capabilities,
+      sessionState: 'authenticated',
     })
   },
 
@@ -72,6 +103,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       currentTenantId: null,
       capabilities: [],
       expiresAt: null,
+      sessionState: 'anonymous',
     })
   },
 }))

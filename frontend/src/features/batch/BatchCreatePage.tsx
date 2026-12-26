@@ -20,6 +20,8 @@ import type { Schemas } from '@/api/client'
 import { useCreateBatch } from '@/api/batches'
 import { useTemplates } from '@/api/catalog'
 import { useProjects } from '@/api/projects'
+import { parseTemplateSpec } from '@/api/templateSpec'
+import type { PropertySchema } from '@/components/forms/ParameterForm'
 import { FileUploader } from '@/components/files/FileUploader'
 import { PageHeader } from '@/components/common/PageHeader'
 import type { DraftInput } from '@/store/jobDraft'
@@ -31,20 +33,51 @@ interface Dimension {
 
 interface ShardPreview {
   index: number
-  parameters: Record<string, string>
+  parameters: Record<string, unknown>
+}
+
+/**
+ * 按 JSON Schema 的类型把字符串取值转成真值。
+ *
+ * **网格输入的取值都是字符串**——模板声明 `integer` 时后端会按 JSON Schema
+ * 校验，`"100"` 不是 integer 会被挡下。这里按 schema 转一次。
+ */
+function coerce(value: string, schema: PropertySchema | undefined): unknown {
+  if (!schema) {
+    return value
+  }
+  const type = schema.type ?? 'string'
+  if (type === 'integer') {
+    const parsed = Number.parseInt(value, 10)
+    return Number.isNaN(parsed) ? value : parsed
+  }
+  if (type === 'number') {
+    const parsed = Number.parseFloat(value)
+    return Number.isNaN(parsed) ? value : parsed
+  }
+  if (type === 'boolean') {
+    return value === 'true' || value === '1'
+  }
+  return value
 }
 
 /** 笛卡尔积：每个维度一行，展开成参数组。 */
-function expand(dimensions: Dimension[]): ShardPreview[] {
+function expand(
+  dimensions: Dimension[],
+  properties: Record<string, PropertySchema>,
+): ShardPreview[] {
   if (dimensions.length === 0) {
     return []
   }
-  let result: Record<string, string>[] = [{}]
+  let result: Record<string, unknown>[] = [{}]
   for (const dimension of dimensions) {
-    const next: Record<string, string>[] = []
+    const next: Record<string, unknown>[] = []
     for (const partial of result) {
       for (const value of dimension.values) {
-        next.push({ ...partial, [dimension.key]: value })
+        next.push({
+          ...partial,
+          [dimension.key]: coerce(value, properties[dimension.key]),
+        })
       }
     }
     result = next
@@ -64,14 +97,14 @@ function parseParameterFile(text: string, filename: string): ShardPreview[] {
       .filter((line) => line.trim())
       .map((line, index) => ({
         index,
-        parameters: JSON.parse(line) as Record<string, string>,
+        parameters: JSON.parse(line) as Record<string, unknown>,
       }))
   }
   const lines = trimmed.split('\n')
   const header = lines[0]?.split(',').map((item) => item.trim()) ?? []
   return lines.slice(1).map((line, index) => {
     const cells = line.split(',').map((item) => item.trim())
-    const parameters: Record<string, string> = {}
+    const parameters: Record<string, unknown> = {}
     header.forEach((name, column) => {
       parameters[name] = cells[column] ?? ''
     })
@@ -95,12 +128,19 @@ export function BatchCreatePage() {
   const [inputs, setInputs] = useState<Record<string, DraftInput>>({})
 
   const template = (templates.data ?? []).find((item) => item.id === templateVersionId)
-  const spec = (template?.spec ?? {}) as { required_inputs?: string[] }
-  const requiredInputs = spec.required_inputs ?? []
+  const spec = parseTemplateSpec(template?.spec)
+  const requiredInputs = spec.requiredInputs
+  const properties = useMemo(() => spec.schema.properties ?? {}, [spec])
 
   const shards = useMemo(
-    () => (mode === 'grid' ? expand(dimensions.filter((item) => item.key && item.values.length > 0)) : fileShards),
-    [mode, dimensions, fileShards],
+    () =>
+      mode === 'grid'
+        ? expand(
+            dimensions.filter((item) => item.key && item.values.length > 0),
+            properties,
+          )
+        : fileShards,
+    [mode, dimensions, fileShards, properties],
   )
 
   async function handleFileUpload(file: UploadFile) {

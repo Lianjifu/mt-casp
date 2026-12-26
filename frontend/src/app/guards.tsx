@@ -14,7 +14,13 @@ import type { Capability } from '@/types'
 /** 已登录才能进。 */
 export function RequireAuth({ children }: { children: ReactElement }) {
   const user = useAuthStore((state) => state.user)
+  const sessionState = useAuthStore((state) => state.sessionState)
   const location = useLocation()
+  // 会话还没判定完时不能跳登录页——刷新后 store 是空的，
+  // 跳早了会把还有效的会话误踢出去。
+  if (sessionState === 'unknown') {
+    return null
+  }
   if (!user) {
     const redirect = encodeURIComponent(location.pathname + location.search)
     return <Navigate to={`/login?redirect=${redirect}`} replace />

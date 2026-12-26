@@ -23,18 +23,19 @@ export function QuotasPage() {
   const quota = useAdminQuota(tenantId)
   const update = useUpdateAdminQuota(tenantId ?? '')
 
+  // 未配置过的租户后端返回 404——这里当成「全 0（不限）」处理
   useEffect(() => {
-    if (quota.data) {
+    if (quota.isSuccess) {
       form.setFieldsValue({
-        max_concurrent_jobs: quota.data.max_concurrent_jobs,
-        max_cpu_cores: quota.data.max_cpu_cores,
-        max_gpu_count: quota.data.max_gpu_count,
-        max_mem_mb: quota.data.max_mem_mb,
-        max_storage_mb: quota.data.max_storage_mb,
-        max_core_hours_period: Number(quota.data.max_core_hours_period),
+        max_concurrent_jobs: quota.data?.max_concurrent_jobs ?? 0,
+        max_cpu_cores: quota.data?.max_cpu_cores ?? 0,
+        max_gpu_count: quota.data?.max_gpu_count ?? 0,
+        max_mem_mb: quota.data?.max_mem_mb ?? 0,
+        max_storage_mb: quota.data?.max_storage_mb ?? 0,
+        max_core_hours_period: Number(quota.data?.max_core_hours_period ?? 0),
       })
     }
-  }, [quota.data, form])
+  }, [quota.data, quota.isSuccess, form])
 
   async function handleSave() {
     const values = await form.validateFields()
