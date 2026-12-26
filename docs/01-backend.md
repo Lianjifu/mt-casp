@@ -425,6 +425,12 @@ CREATE UNIQUE INDEX ON resource_reservations (attempt_id) WHERE attempt_id IS NO
 
 **预占不释放的条件**：作业已被 Slurm 接收且未确认终止；回执不确定时保持 HELD，交给 Reconciler 判定。
 
+**周期配额窗口**：`period_start` / `period_end` 圈定一个窗口（左闭右开），
+窗口内的已用核时从 `usage_records` 聚合而来（见 §9.1）。
+**窗口切换后已用量自动归零重算**——不需要额外的"清零"动作，
+聚合的窗口本身就是口径。周期核时用满后不再放新任务进来，
+但已发生的用量不改历史（见 §9.3 的冲正流程）。
+
 ### 2.5 任务
 
 ```sql
@@ -539,6 +545,7 @@ CREATE TABLE batches (
   name          text NOT NULL,
   status        text NOT NULL DEFAULT 'CREATING', -- CREATING|RUNNING|DONE|CANCELLED|FAILED
   param_set    jsonb NOT NULL,        -- [{index, parameters, resource_request}]
+  inputs       jsonb NOT NULL DEFAULT '[]',  -- 所有分片共用的输入文件
   total_count  integer NOT NULL,
   success_count integer NOT NULL DEFAULT 0,
   failed_count integer NOT NULL DEFAULT 0,
@@ -553,6 +560,7 @@ CREATE TABLE batch_jobs (
   parameter_index integer NOT NULL,
   job_id        uuid NOT NULL REFERENCES jobs(id),
   status        text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (batch_id, parameter_index)   -- 防重复生成
 );
 
@@ -1039,6 +1047,14 @@ GET    /api/v1/usage/cost?from=&to=        成本估算（按生效单价计算�
 GET    /api/v1/usage/export                 用量明细导出 CSV（固定列，便于对账）
 ```
 
+**运维端点**
+
+```
+GET    /healthz                存活探针
+GET    /readyz                 就绪探针（数据库可访问）
+GET    /metrics                Prometheus 指标（队列深度、派发结果、等待时长）
+```
+
 **文件与检索**
 
 ```
@@ -1079,21 +1095,27 @@ POST   /api/v1/executor/artifacts              产物元数据回传（校验和
 
 ```
 每 2 秒（可配）：
+  0. 批次分片：把 CREATING 的批次补成分片任务（幂等，见 §5.6）
   1. 事务 A：SELECT ... FROM jobs WHERE status='QUEUED' 
         ORDER BY priority DESC, queued_at ASC
         FOR UPDATE SKIP LOCKED LIMIT 32
      → 拿到候选（多实例并发不冲突）
      → 同时把退避到期的 RETRY_WAIT 任务放回队列
-  2. 公平排序（令牌份额 + 老化）
+  2. 排队顺序（优先级优先，同优先级内按公平份额，见 §5.4）
   3. 对每个候选（**每个任务一个事务**）：
        a. 硬性过滤 → 无可用集群则退回 QUEUED 并退避（连续失败达上限 → RETRY_WAIT）
        b. 候选集群评分 → 选最高分
-       c. 事务 B（原子）：再次锁 job → 检查配额 → 写 resource_reservations(HELD)
+       c. 事务 B（原子）：再次锁 job → 三重上限（批次/资源池/租户，见 §5.5）
+          → 写 resource_reservations(HELD)
           → 建 job_attempts(PREPARING) → job.status=DISPATCHING
           → 写 dispatch_records + executor_commands(SUBMIT)
           → 写 outbox_event → 提交
   4. 事务 C：Outbox 发布器扫描 PENDING → 发到 RabbitMQ → 标 PUBLISHED
 ```
+
+**领取与派发分两个事务**是刻意的：慢的派发不会一直占着行锁；
+进程在派发途中被杀时数据库自动回滚，任务回到队列，不会丢（SCH-12）。
+派发时撞上别的实例抢先（乐观锁冲突）不算失败——让给赢家即可。
 
 **关键约束**：配额检查与预占必须在**同一事务**内（`SELECT ... FOR UPDATE` 锁住 `tenant_quotas` 行 + `resource_reservations` 聚合），否则多实例会超卖。实现方式：
 
@@ -1142,10 +1164,26 @@ score = w_pool * pool_weight_norm
 
 同分时按集群 ID 再按池 ID 排序，保证结果稳定可复现——否则多实例调度会在同分候选之间来回摇摆。
 
+**快照缓存**（SCH-09）：选址参考数据（集群、资源池、集群快照）按 TTL 缓存，
+调度器每 2 秒跑一轮，每次都把整张表读一遍纯属浪费。
+**缓存过期只影响评分，不影响派发正确性**：
+
+- 硬性过滤（软件是否就绪）用**最后一次已知**的快照——
+  从来没见过的池不放行（不知道就不派过去），
+  但见过且已经过期的仍然放行：软件列表不会几分钟一变，
+  真变了的话 Executor 会把作业失败掉，不会算出错结果；
+- 评分里的排队压力在快照过期时按**中性值**算——
+  宁可评分粗一点，也不要因为数据旧就把池判死。
+
 ### 5.4 公平性
 
+- **优先级压过公平性**：排队顺序先按老化后的有效优先级降序，
+  同优先级内再按 `tokens / 需求` 降序。高优先级任务必须先于普通任务被领取，
+  但份额不能把高优先级任务压到低优先级任务后面（SCH-08）。
 - 每个租户维护 `dispatch_tokens`（令牌桶，按租户权重分配），调度器按 `tokens / 需求` 排序取任务，防止单租户独占队列。
 - 老化：`effective_priority = priority + floor(waiting_seconds / aging_interval)`（默认 interval=300s），避免大任务饥饿。
+- **抢占**：运行中的作业不抢占——杀掉底层作业代价高、风险大（已烧掉的机时、可能写坏的结果文件）。
+  真正要保证的是排队顺序；策略见 `domain/scheduling/priority.py`。
 - 允许有限跳过（`max_skip = 3`）：连续 3 次因配额/资源被拒后，向下顺延取下一个候选；仍不可行则 job 进入 `RETRY_WAIT` 并延后重试。
 - 空闲资源可借用，但**不得突破硬配额**（软上限可临时上浮 ≤10%，在 `scheduler_borrow_percent` 配置）。
 
@@ -1153,7 +1191,45 @@ score = w_pool * pool_weight_norm
 剩余并发额度近似——租户额度越多份额越高，效果与令牌桶一致。令牌桶的领域模型
 （补充、消耗、排序）已按独立状态实现，多实例部署时只需把状态换成落库。
 
-### 5.5 幂等与恢复
+### 5.5 三重上限（SCH-07）
+
+派发之前要过三道闸：
+
+| 上限 | 口径 | 判定时机 |
+| --- | --- | --- |
+| 批次并发 | 该批次同时占用资源的分片数 ≤ `batches.max_concurrency` | 锁批次行后判定 |
+| 资源池容量 | 池里已占用资源 + 本次请求 ≤ 池容量 | 锁资源池行后判定 |
+| 租户并发 | 租户配额里的并发任务数 | 锁配额行后判定（ADR-2） |
+
+**判定都在派发事务内做，且判定前先锁住对应的行**——
+否则两个调度实例会各自看到"还有余量"，一起放行超过上限的任务。
+**锁的顺序固定**：批次 → 资源池 → 配额，所有派发路径一致，不会死锁。
+
+超限不是失败——任务退回 `QUEUED` 并退避（连续被拒达上限则进 `RETRY_WAIT`）。
+
+**池容量没登记的维度不拦**——未登记不等于零容量；
+容量检查整体可通过 `scheduler_enforce_pool_capacity` 关掉。
+
+### 5.6 批次与分片（DB-20）
+
+**批次不是新的一等资源**——批次里的每个分片都是普通任务，
+走同一套校验、调度、计量与取消流程。批次额外提供三件事：
+
+1. 一组参数（`param_set`）的批量提交；
+2. 一个并发上限（`max_concurrency`）——批次不能把资源池占满；
+3. 一个汇总视图（成功/失败计数、状态分布）。
+
+**分片是异步生成的**：创建批次只落参数集并校验，
+由调度器的一轮（`run_batch_tick`）补齐分片任务。
+
+**并发生成分片不会产生重复分片**——两道防线：
+
+- `batch_jobs` 的主键 `(batch_id, parameter_index)` + `ON CONFLICT DO NOTHING`；
+- 分片任务的幂等键由「批次 ID + 分片序号」决定，重复生成命中同一把键。
+
+分片序号重复在**创建批次时就拒**（422）——报错比生成到一半失败好。
+
+### 5.7 幂等与恢复
 
 - 派发前检查 `dispatch_records`（唯一键 `attempt_id`）：已存在则不重复派发。
 - Executor 侧 `submit_receipts` 落 SQLite 原子写（`attempt_id` 唯一）。若 `sbatch` 返回回执丢失，Executor 用 `idempotency_token`（= attempt_id）在 Slurm 侧反查 `sacct -j`；查到 → 补写回执；查不到且超阈值 → 报 `SUBMIT_UNKNOWN`，Job 进入协调态，由 Reconciler 判定。

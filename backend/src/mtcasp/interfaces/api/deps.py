@@ -135,6 +135,21 @@ def get_tenant_context(
 TenantCtx = Annotated[TenantContext, Depends(get_tenant_context)]
 
 
+def visible_project_ids(session: Session, ctx: TenantContext) -> list[uuid.UUID] | None:
+    """当前用户可见的项目 ID 集合。返回 ``None`` 表示不受限。
+
+    **列表接口按这个过滤**——看不见的项目不出现在结果里，
+    而不是报 403（403 会告诉调用方"确实有这么个东西"）。
+    """
+    if ctx.is_platform_admin or ctx.tenant_role == TenantRole.TENANT_ADMIN:
+        return None
+    from mtcasp.infrastructure.db.repositories import ProjectRepository
+
+    return ProjectRepository(session).list_accessible_project_ids(
+        tenant_id=ctx.tenant_id, user_id=ctx.user_id
+    )
+
+
 def _resolve_tenant_id(session: Session, value: str) -> uuid.UUID:
     """把请求头里的租户标识解析成 UUID。
 

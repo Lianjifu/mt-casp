@@ -17,12 +17,11 @@ from typing import Any
 from fastapi import APIRouter, Query
 from sqlalchemy.orm import Session
 
-from mtcasp.domain.enums import ArtifactKind, TenantRole
+from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
-from mtcasp.infrastructure.db.repositories import ProjectRepository
 from mtcasp.infrastructure.object_storage.client import build_object_storage
-from mtcasp.interfaces.api.deps import DbSession, TenantCtx
+from mtcasp.interfaces.api.deps import DbSession, TenantCtx, visible_project_ids
 from mtcasp.interfaces.api.errors import NotFoundError, ValidationFailedError
 from mtcasp.interfaces.api.pagination import Page, normalize_limit, paginate
 from mtcasp.interfaces.api.schemas import (
@@ -41,11 +40,7 @@ DOWNLOAD_URL_TTL_SECONDS = 900
 
 def _visible_project_ids(session: Session, ctx: TenantCtx) -> list[uuid.UUID] | None:
     """当前用户可见的项目 ID 集合。返回 ``None`` 表示不受限。"""
-    if ctx.is_platform_admin or ctx.tenant_role == TenantRole.TENANT_ADMIN:
-        return None
-    return ProjectRepository(session).list_accessible_project_ids(
-        tenant_id=ctx.tenant_id, user_id=ctx.user_id
-    )
+    return visible_project_ids(session, ctx)
 
 
 def _can_read(session: Session, ctx: TenantCtx, project_id: uuid.UUID) -> bool:

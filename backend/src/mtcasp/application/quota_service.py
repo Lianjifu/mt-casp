@@ -75,7 +75,48 @@ def get_quota_usage(session: Session, *, tenant_id: uuid.UUID) -> QuotaUsage:
     reservations = ResourceReservationRepository(session)
     usage = reservations.usage_snapshot(tenant_id)
     active_jobs = reservations.active_job_count(tenant_id)
-    return build_quota_usage(quota, usage, active_jobs)
+    period = period_usage(session, tenant_id=tenant_id, quota=quota)
+    return build_quota_usage(
+        quota,
+        usage,
+        active_jobs,
+        used_core_hours_period=period["core_hours"],
+    )
+
+
+def period_usage(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    quota: TenantQuota | None,
+) -> dict[str, float]:
+    """配额窗口内的已用量。
+
+    **按窗口聚合**——窗口切换后已用量自动归零重算，
+    不需要额外的"清零"动作。
+
+    窗口是左闭右开（``[period_start, period_end)``），
+    跨周期的记录不会被算进两个周期。
+    """
+    from mtcasp.application.usage_service import aggregate_usage, current_period
+
+    if quota is None:
+        return {"core_hours": 0.0, "gpu_hours": 0.0, "mem_gb_hours": 0.0}
+    start, end = current_period(quota.period_start, quota.period_end)
+    if start is None and end is None:
+        # 没配窗口——不限周期
+        return {"core_hours": 0.0, "gpu_hours": 0.0, "mem_gb_hours": 0.0}
+    totals = aggregate_usage(
+        session,
+        tenant_id=tenant_id,
+        period_start=start,
+        period_end=end,
+    )
+    return {
+        "core_hours": totals["core_hours"],
+        "gpu_hours": totals["gpu_hours"],
+        "mem_gb_hours": totals["mem_gb_hours"],
+    }
 
 
 def reserve_resources(
@@ -140,6 +181,20 @@ def reserve_resources(
             used=usage["mem_mb"],
             requested=request.mem_mb,
         )
+
+    # 周期核时配额：本期已用核时用满了就不放新任务进来。
+    # **用量是已经发生的事实**——超了也不能改历史，
+    # 只能等窗口切换后重新计算。
+    if quota.max_core_hours_period:
+        used_hours = period_usage(session, tenant_id=request.tenant_id, quota=quota)["core_hours"]
+        if used_hours >= quota.max_core_hours_period:
+            raise QuotaExceededError(
+                f"周期核时已达上限 ({quota.max_core_hours_period} 核时)",
+                dimension="core_hours_period",
+                limit=int(quota.max_core_hours_period),
+                used=int(used_hours),
+                requested=0,
+            )
 
     return reservations.create(
         tenant_id=request.tenant_id,

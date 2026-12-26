@@ -18,6 +18,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from mtcasp.application.dispatch_limits import (
+    check_batch_concurrency,
+    check_pool_capacity,
+    lock_pool,
+)
 from mtcasp.application.quota_service import QuotaExceededError, ReservationRequest
 from mtcasp.application.scheduler_policy import FairCandidate, order_fairly
 from mtcasp.domain.application.entities import Application, ApplicationVersion, TemplateVersion
@@ -53,6 +58,7 @@ from mtcasp.infrastructure.db.job_repositories import (
     OutboxRepository,
 )
 from mtcasp.infrastructure.db.models import Job as JobModel
+from mtcasp.infrastructure.db.pool_cache import PoolSnapshotCache
 from mtcasp.infrastructure.messaging.bus import Topic
 
 
@@ -69,6 +75,16 @@ class DispatchConfig:
     backoff_base_seconds: int = 10
     #: 空闲资源借用比例（软上限可临时上浮的比例）
     borrow_percent: int = 0
+    #: 一轮里生成的分片任务数
+    batch_chunk_size: int = 50
+    #: 一轮里处理几个待分片的批次
+    batch_limit: int = 10
+    #: 资源池快照缓存有效期（秒）。**过期只影响评分，不影响派发正确性**。
+    snapshot_cache_seconds: int = 30
+    #: 是否按资源池容量做硬性拦截
+    enforce_pool_capacity: bool = True
+    #: 集群快照超过这个时长就当过期——评分按中性值算
+    snapshot_stale_seconds: int = 300
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +241,8 @@ def filter_and_select(
         request=request,
         weights=config.weights,
         max_pool_weight=max((item.pool.weight for item in outcome.accepted), default=100),
+        now_seconds=now_seconds,
+        snapshot_stale_seconds=config.snapshot_stale_seconds,
     )
     return outcome, best
 
@@ -257,6 +275,24 @@ def dispatch_job(
         return DispatchOutcome(job_id=job.id, dispatched=False, reason="任务状态已变更")
 
     assert_transition(locked.status, JobStatus.DISPATCHING)
+
+    # 三重上限（SCH-07）：批次并发 → 资源池容量 → 租户配额。
+    # 锁的顺序固定，否则多实例并发时会死锁。
+    decision = check_batch_concurrency(session, batch_id=locked.batch_id)
+    if not decision.allowed:
+        defer_job(session, locked, decision.reason, config=config, current=current)
+        return DispatchOutcome(
+            job_id=job.id, dispatched=False, reason=decision.reason, deferred=True
+        )
+
+    if config.enforce_pool_capacity:
+        lock_pool(session, pool_id=candidate.pool_id)
+        decision = check_pool_capacity(session, pool=candidate.pool, request=request)
+        if not decision.allowed:
+            defer_job(session, locked, decision.reason, config=config, current=current)
+            return DispatchOutcome(
+                job_id=job.id, dispatched=False, reason=decision.reason, deferred=True
+            )
 
     # 配额检查与预占在同一事务内（ADR-2）
     try:
@@ -544,9 +580,20 @@ def has_license(session: Session, *, tenant_id: uuid.UUID, application: Applicat
 
 
 def collect_cluster_candidates(
-    session: Session, *, tenant_id: uuid.UUID
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    cache: PoolSnapshotCache | None = None,
 ) -> tuple[list[Cluster], list[ResourcePool], dict[uuid.UUID, Any]]:
-    """取全部集群、资源池与最新快照。"""
+    """取全部集群、资源池与最新快照。
+
+    **给了缓存就用缓存**（SCH-09）——调度器每 2 秒跑一轮，
+    每次都把整张表读一遍纯属浪费。缓存过期会重新读库，
+    所以缓存不改变派发正确性。
+    """
+    if cache is not None:
+        data = cache.get(session, tenant_id=tenant_id)
+        return list(data.clusters), list(data.pools), dict(data.snapshots)
     clusters = ClusterRepository(session).list_all()
     pools = ResourcePoolRepository(session).list_for_tenant(tenant_id)
     snapshots_repo = ClusterSnapshotRepository(session)

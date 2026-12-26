@@ -4,7 +4,11 @@
 令牌桶（限速）与老化（提权）保证。
 
 令牌桶按租户维护，每个租户有独立的令牌数与容量；
-调度时按 ``tokens / 需求`` 排序取任务，令牌不足的租户本轮让路。
+调度时**先按优先级、同优先级内再按 ``tokens / 需求``** 排序取任务，
+令牌不足的租户本轮让路。
+
+**优先级压过公平性**（SCH-08）——高优先级任务必须先于普通任务被领取；
+份额只决定同优先级里的先后，避免单个租户独占队列。
 """
 
 from __future__ import annotations
@@ -85,15 +89,27 @@ class FairCandidate:
 
 
 def order_fairly(candidates: list[FairCandidate]) -> list[FairCandidate]:
-    """公平排序。
+    """排队顺序。
 
-    先按 ``tokens / 需求`` 降序（份额高的租户先取），
-    份额相同时按老化后的有效优先级降序（等得久的先走），
-    最后按任务 ID 保证结果稳定。
+    **优先级第一，公平性第二**（SCH-08）：
+
+    1. 老化后的有效优先级降序——高优先级任务先于普通任务被领取；
+    2. 同优先级内按 ``tokens / 需求`` 降序——份额高的租户先取，
+       避免单个租户独占队列；
+    3. 最后按任务 ID 保证结果稳定。
+
+    公平性**不越过优先级**——租户份额不能把高优先级任务压到
+    低优先级任务后面，否则优先级的承诺就是空的。
     """
+    from mtcasp.domain.scheduling.priority import sort_key
+
     return sorted(
         candidates,
-        key=lambda item: (-item.share, -item.effective_priority, item.job_id.int),
+        key=lambda item: sort_key(
+            effective_priority=item.effective_priority,
+            share=item.share,
+            job_id=item.job_id,
+        ),
     )
 
 

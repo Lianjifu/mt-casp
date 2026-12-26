@@ -17,7 +17,7 @@ from enum import StrEnum
 
 from mtcasp.domain.application.entities import Application, ApplicationVersion, TemplateVersion
 from mtcasp.domain.resource.entities import Cluster, ResourcePool, ResourceRequest
-from mtcasp.domain.scheduling.entities import PoolCandidate
+from mtcasp.domain.scheduling.entities import ClusterSnapshot, PoolCandidate
 
 
 class FilterReason(StrEnum):
@@ -269,6 +269,8 @@ def score_candidate(
     request: ResourceRequest,
     weights: ScoringWeights,
     max_pool_weight: int = 100,
+    now_seconds: float | None = None,
+    snapshot_stale_seconds: int = 300,
 ) -> PoolCandidate:
     """给候选打分。
 
@@ -280,7 +282,11 @@ def score_candidate(
     """
     pool_norm = candidate.pool.weight / max_pool_weight if max_pool_weight > 0 else 0.0
     fit = _resource_fit(candidate.pool, request)
-    queue = 1.0 - (candidate.snapshot.queue_pressure if candidate.snapshot else 0.5)
+    queue = 1.0 - _queue_pressure(
+        candidate.snapshot,
+        now_seconds=now_seconds,
+        stale_after=snapshot_stale_seconds,
+    )
 
     breakdown = {
         "pool": weights.pool_weight * pool_norm,
@@ -297,6 +303,27 @@ def score_candidate(
         score=total,
         score_breakdown=breakdown,
     )
+
+
+def _queue_pressure(
+    snapshot: ClusterSnapshot | None,
+    *,
+    now_seconds: float | None,
+    stale_after: int,
+) -> float:
+    """排队压力。
+
+    **快照过期按中性值算**——快照旧了说明队列情况已经不准，
+    宁可评分粗一点，也不要用旧数据把池判死
+    （快照过期只影响评分，不影响派发正确性）。
+    """
+    if snapshot is None:
+        return 0.5
+    if stale_after and now_seconds is not None:
+        age = now_seconds - snapshot.captured_at.timestamp()
+        if age > stale_after:
+            return 0.5
+    return snapshot.queue_pressure
 
 
 def _resource_fit(pool: ResourcePool, request: ResourceRequest) -> float:
@@ -321,6 +348,8 @@ def select_best(
     request: ResourceRequest,
     weights: ScoringWeights,
     max_pool_weight: int = 100,
+    now_seconds: float | None = None,
+    snapshot_stale_seconds: int = 300,
 ) -> PoolCandidate | None:
     """在候选集合内选出最高分的资源池。
 
@@ -335,6 +364,8 @@ def select_best(
             request=request,
             weights=weights,
             max_pool_weight=max_pool_weight,
+            now_seconds=now_seconds,
+            snapshot_stale_seconds=snapshot_stale_seconds,
         )
         for candidate in candidates
     ]

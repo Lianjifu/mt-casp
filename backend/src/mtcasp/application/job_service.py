@@ -54,6 +54,8 @@ class SubmitJobCommand:
     name: str | None = None
     priority: int = 100
     idempotency_key: str = ""
+    #: 所属批次。普通提交为空。
+    batch_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +139,7 @@ def submit_job(
     job = jobs.create(
         tenant_id=tenant_id,
         project_id=command.project_id,
+        batch_id=command.batch_id,
         template_version_id=command.template_version_id,
         application_version_id=template.application_version_id,
         status=JobStatus.CREATED.value,

@@ -33,6 +33,8 @@ from mtcasp.application.dispatch_service import (
     order_claims_fairly,
 )
 from mtcasp.domain.enums import JobStatus
+from mtcasp.domain.errors import ConcurrentModificationError
+from mtcasp.infrastructure.db.pool_cache import PoolSnapshotCache
 from mtcasp.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -62,6 +64,7 @@ def run_tick(
     *,
     config: DispatchConfig,
     now: datetime | None = None,
+    cache: PoolSnapshotCache | None = None,
 ) -> TickReport:
     """执行一轮调度。
 
@@ -89,12 +92,14 @@ def run_tick(
     dispatched = 0
     deferred = 0
     rejected = 0
+    waits: list[int] = []
 
     for claim in ordered:
-        outcome = _dispatch_one(session, claim=claim, config=config, now=current)
+        outcome = _dispatch_one(session, claim=claim, config=config, now=current, cache=cache)
         outcomes.append(outcome)
         if outcome.dispatched:
             dispatched += 1
+            waits.append(claim.waiting_seconds)
             session.commit()
         elif outcome.deferred:
             # 退避记录是有意的状态变更——提交它，
@@ -112,7 +117,96 @@ def run_tick(
         rejected=rejected,
         outcomes=outcomes,
     )
+    _record_metrics(session, report=report, waits=waits)
     logger.info("scheduler_tick", **report.as_log())
+    return report
+
+
+def _record_metrics(session: Session, *, report: TickReport, waits: list[int]) -> None:
+    """记录调度指标（SCH-11）。
+
+    **指标失败不影响调度**——埋点不该拖垮主流程。
+    """
+    try:
+        from mtcasp.infrastructure.observability.metrics import (
+            QUEUE_DEPTH,
+            record_tick,
+            record_waits,
+        )
+
+        record_tick(report)
+        record_waits(waits)
+        QUEUE_DEPTH.set(_queue_depth(session))
+    except Exception:  # noqa: BLE001 - 埋点失败不能影响调度
+        logger.warning("scheduler_metrics_failed")
+
+
+def _queue_depth(session: Session) -> int:
+    """排队中的任务数。"""
+    from sqlalchemy import func, select
+
+    from mtcasp.domain.enums import JobStatus
+    from mtcasp.infrastructure.db.models import Job as JobModel
+
+    stmt = select(func.count(JobModel.id)).where(JobModel.status == JobStatus.QUEUED.value)
+    return int(session.execute(stmt).scalar_one())
+
+
+@dataclass(frozen=True, slots=True)
+class BatchReport:
+    """一轮批次分片生成的结果。"""
+
+    batches: int = 0
+    created: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+    def as_log(self) -> dict[str, Any]:
+        return {
+            "batches": self.batches,
+            "created": self.created,
+            "skipped": self.skipped,
+            "failed": self.failed,
+        }
+
+
+def run_batch_tick(session: Session, *, config: DispatchConfig) -> BatchReport:
+    """生成待分片的批次。
+
+    **每个批次一个事务**——一个批次生成分片失败不影响其它批次。
+
+    分片生成放在调度器进程里：它是唯一常驻的后台消费者，
+    批次接口只负责落参数集。
+    """
+    from mtcasp.application.batch_service import generate_shards
+    from mtcasp.infrastructure.db.batch_repositories import BatchRepository
+
+    batches = BatchRepository(session).list_creating(limit=config.batch_limit)
+    handled = 0
+    created = 0
+    skipped = 0
+    failed = 0
+    for batch in batches:
+        try:
+            outcome = generate_shards(session, batch=batch, chunk=config.batch_chunk_size)
+            session.commit()
+        except Exception:
+            logger.exception("batch_shard_generation_failed", batch_id=str(batch.id))
+            session.rollback()
+            failed += 1
+            continue
+        handled += 1
+        created += outcome.created
+        skipped += outcome.skipped
+    report = BatchReport(batches=handled, created=created, skipped=skipped, failed=failed)
+    if report.batches or report.failed:
+        logger.info("scheduler_batch_tick", **report.as_log())
+    try:
+        from mtcasp.infrastructure.observability.metrics import record_batch_shards
+
+        record_batch_shards(created=created, skipped=skipped, failed=failed)
+    except Exception:  # noqa: BLE001 - 埋点失败不能影响分片
+        logger.warning("scheduler_batch_metrics_failed")
     return report
 
 
@@ -122,6 +216,7 @@ def _dispatch_one(
     claim: ClaimedJob,
     config: DispatchConfig,
     now: datetime,
+    cache: PoolSnapshotCache | None = None,
 ) -> DispatchOutcome:
     """派发单个任务。"""
     job = claim.job
@@ -131,7 +226,9 @@ def _dispatch_one(
         logger.exception("dispatch_context_failed", job_id=str(job.id))
         return DispatchOutcome(job_id=job.id, dispatched=False, reason="任务上下文缺失")
 
-    clusters, pools, snapshots = collect_cluster_candidates(session, tenant_id=job.tenant_id)
+    clusters, pools, snapshots = collect_cluster_candidates(
+        session, tenant_id=job.tenant_id, cache=cache
+    )
     candidates = _candidates(job, clusters, pools, snapshots, request)
 
     outcome, best = filter_and_select(
@@ -161,16 +258,22 @@ def _dispatch_one(
             deferred=True,
         )
 
-    return dispatch_job(
-        session,
-        job=job,
-        candidate=best,
-        request=request,
-        app_version=app_version,
-        template=template,
-        config=config,
-        now=now,
-    )
+    try:
+        return dispatch_job(
+            session,
+            job=job,
+            candidate=best,
+            request=request,
+            app_version=app_version,
+            template=template,
+            config=config,
+            now=now,
+        )
+    except ConcurrentModificationError:
+        # 别的调度实例先派发了这个任务（SCH-12 的在途交接）——
+        # 不是失败，让给赢家，本轮回滚即可。
+        logger.info("dispatch_lost_race", job_id=str(job.id))
+        return DispatchOutcome(job_id=job.id, dispatched=False, reason="任务已被其它实例派发")
 
 
 def _candidates(job: Any, clusters: Any, pools: Any, snapshots: Any, request: Any) -> list[Any]:

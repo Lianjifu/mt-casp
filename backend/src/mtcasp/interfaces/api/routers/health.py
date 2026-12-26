@@ -1,4 +1,4 @@
-"""健康检查与就绪探针。"""
+"""健康检查、就绪探针与指标导出。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy import text
 
 from mtcasp.infrastructure.db.engine import get_engine
+from mtcasp.infrastructure.observability.metrics import render_metrics
 
 router = APIRouter(tags=["health"])
 
@@ -16,6 +17,16 @@ router = APIRouter(tags=["health"])
 def healthz() -> dict[str, str]:
     """存活探针：进程存活即返回 200。"""
     return {"status": "ok"}
+
+
+@router.get("/metrics")
+def metrics() -> Response:
+    """Prometheus 指标。
+
+    **对外暴露前要加访问控制**——指标里有队列深度与派发成功率，
+    对外是运营信息。当前按内部端点对待（同健康探针）。
+    """
+    return Response(content=render_metrics(), media_type="text/plain; version=0.0.4")
 
 
 @router.get("/readyz")

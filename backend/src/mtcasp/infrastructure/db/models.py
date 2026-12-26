@@ -436,6 +436,10 @@ class Job(Base, TimestampMixin):
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
+    #: 所属批次。批次取消与汇总都靠这一列；普通任务为空。
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("batches.id", ondelete="SET NULL"), nullable=True
+    )
     template_version_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("template_versions.id"), nullable=False
     )
@@ -981,6 +985,71 @@ class PriceItem(Base):
     )
 
 
+class Batch(Base):
+    """批次：一组参数批量提交的任务集合。
+
+    **批次不是新的一等资源**——批次里的每个分片都是普通任务，
+    走同一套校验、调度与计量。批次只额外提供并发上限与汇总视图。
+    """
+
+    __tablename__ = "batches"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    template_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("template_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="CREATING")
+    #: 参数集：``[{"index": 0, "parameters": {...}, "resource_request": {...}}]``
+    param_set: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'[]'::jsonb")
+    )
+    #: 所有分片共用的输入文件
+    inputs: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'[]'::jsonb")
+    )
+    total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: 批次并发上限——批次不能把资源池占满。
+    max_concurrency: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class BatchJob(Base):
+    """批次分片。
+
+    主键 ``(batch_id, parameter_index)`` 是**并发生成分片的唯一保障**——
+    两个实例同时生成同一分片时，后到的那条被唯一约束挡掉。
+    """
+
+    __tablename__ = "batch_jobs"
+
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("batches.id", ondelete="CASCADE"), primary_key=True
+    )
+    parameter_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="CREATED")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -1073,3 +1142,7 @@ Index(
     ExecutorCommand.status,
     ExecutorCommand.available_at,
 )
+Index("ix_batches_tenant_created", Batch.tenant_id, Batch.created_at.desc())
+Index("ix_batches_status", Batch.status)
+Index("ix_batch_jobs_job_id", BatchJob.job_id)
+Index("ix_jobs_batch_id", Job.batch_id)

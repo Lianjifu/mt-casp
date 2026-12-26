@@ -106,6 +106,18 @@ class SchedulerConfig:
     backoff_base_seconds: int
     #: 空闲资源借用比例：软上限可临时上浮的百分比，**不突破硬配额**
     borrow_percent: int
+    #: 一轮里生成的分片任务数
+    batch_chunk_size: int
+    #: 一轮里处理几个待分片的批次
+    batch_limit: int
+    #: 资源池快照缓存有效期（秒）
+    snapshot_cache_seconds: int
+    #: 集群快照过期时长（秒）
+    snapshot_stale_seconds: int
+    #: 是否按池容量做硬性拦截
+    enforce_pool_capacity: bool
+    #: 批次默认并发上限
+    default_batch_concurrency: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +207,18 @@ class Settings(BaseSettings):
     scheduler_cluster_heartbeat_timeout_seconds: int = 90
     scheduler_backoff_base_seconds: int = 10
     scheduler_borrow_percent: int = 0
+    #: 一轮里生成的分片批次数（批次任务数）
+    scheduler_batch_chunk_size: int = 50
+    #: 一轮里处理几个待分片的批次
+    scheduler_batch_limit: int = 10
+    #: 资源池快照缓存有效期（秒）。**过期只影响评分，不影响派发正确性**。
+    scheduler_snapshot_cache_seconds: int = 30
+    #: 集群快照超过这个时长就当过期——评分按中性值算
+    scheduler_snapshot_stale_seconds: int = 300
+    #: 池容量上限检查：池里已占用的资源超过容量就不往里派
+    scheduler_enforce_pool_capacity: bool = True
+    #: 批次并发上限的默认值（创建批次时没指定就用它）
+    scheduler_default_batch_concurrency: int = 10
 
     # 协调器
     reconciler_interval_seconds: float = 15.0
@@ -316,6 +340,12 @@ class Settings(BaseSettings):
             cluster_heartbeat_timeout_seconds=self.scheduler_cluster_heartbeat_timeout_seconds,
             backoff_base_seconds=self.scheduler_backoff_base_seconds,
             borrow_percent=self.scheduler_borrow_percent,
+            batch_chunk_size=self.scheduler_batch_chunk_size,
+            batch_limit=self.scheduler_batch_limit,
+            snapshot_cache_seconds=self.scheduler_snapshot_cache_seconds,
+            snapshot_stale_seconds=self.scheduler_snapshot_stale_seconds,
+            enforce_pool_capacity=self.scheduler_enforce_pool_capacity,
+            default_batch_concurrency=self.scheduler_default_batch_concurrency,
         )
 
     @property

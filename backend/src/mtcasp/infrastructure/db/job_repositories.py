@@ -519,6 +519,23 @@ class ResourceReservationRepository:
         )
         return int(self._session.execute(stmt).scalar_one())
 
+    def pool_usage(self, pool_id: uuid.UUID) -> dict[str, int]:
+        """某个资源池当前的占用。
+
+        **池容量判定用**——池里已占用的资源加上本次请求不能超过容量。
+        """
+        stmt = (
+            select(
+                func.coalesce(func.sum(ResourceReservationModel.cpu_cores), 0),
+                func.coalesce(func.sum(ResourceReservationModel.gpu_count), 0),
+                func.coalesce(func.sum(ResourceReservationModel.mem_mb), 0),
+            )
+            .where(ResourceReservationModel.pool_id == pool_id)
+            .where(ResourceReservationModel.status.in_(ACTIVE_RESERVATION_STATUSES))
+        )
+        cpu, gpu, mem = self._session.execute(stmt).one()
+        return {"cpu_cores": int(cpu), "gpu_count": int(gpu), "mem_mb": int(mem)}
+
     def create(
         self,
         *,
@@ -662,6 +679,7 @@ def _to_job(model: JobModel) -> Job:
         project_id=model.project_id,
         template_version_id=model.template_version_id,
         application_version_id=model.application_version_id,
+        batch_id=model.batch_id,
         status=JobStatus(model.status),
         priority=model.priority,
         parameters=dict(model.parameters or {}),
@@ -762,7 +780,10 @@ def _to_reservation(model: ResourceReservationModel) -> ResourceReservation:
 
 
 def build_quota_usage(
-    quota: TenantQuota | None, usage: dict[str, int], active_jobs: int
+    quota: TenantQuota | None,
+    usage: dict[str, int],
+    active_jobs: int,
+    used_core_hours_period: float = 0,
 ) -> QuotaUsage:
     """组装配额视图。"""
     if quota is None:
@@ -773,4 +794,5 @@ def build_quota_usage(
         used_gpu_count=usage.get("gpu_count", 0),
         used_mem_mb=usage.get("mem_mb", 0),
         active_jobs=active_jobs,
+        used_core_hours_period=used_core_hours_period,
     )

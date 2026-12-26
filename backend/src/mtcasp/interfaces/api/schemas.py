@@ -605,6 +605,11 @@ class QuotaResponse(BaseModel):
     remaining_cpu_cores: int | None = None
     remaining_gpu_count: int | None = None
     remaining_concurrent_jobs: int = 0
+    #: 配额窗口的边界（左闭右开）。为空表示不限周期。
+    period_start: date | None = None
+    period_end: date | None = None
+    #: 本期已用核时
+    used_core_hours_period: float = 0
 
     @classmethod
     def from_usage(cls, usage: QuotaUsage) -> QuotaResponse:
@@ -624,6 +629,9 @@ class QuotaResponse(BaseModel):
             remaining_cpu_cores=usage.remaining_cpu_cores,
             remaining_gpu_count=usage.remaining_gpu_count,
             remaining_concurrent_jobs=usage.remaining_concurrent_jobs,
+            period_start=quota.period_start,
+            period_end=quota.period_end,
+            used_core_hours_period=usage.used_core_hours_period,
         )
 
 
@@ -743,3 +751,61 @@ class ExecutorUsageReport(BaseModel):
     """
 
     steps: list[ExecutorUsageStep] = Field(default_factory=list)
+
+
+class BatchShardInput(BaseModel):
+    """批次里的一个分片参数。"""
+
+    #: 分片序号——同一批次内不得重复
+    index: int = Field(ge=0)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    resource_request: dict[str, Any] = Field(default_factory=dict)
+
+
+class BatchCreateRequest(BaseModel):
+    """创建批次请求。
+
+    **分片是异步生成的**——接口只落参数集，
+    任务由后台分片任务补齐。
+    """
+
+    project_id: uuid.UUID
+    template_version_id: uuid.UUID
+    name: str = Field(min_length=1, max_length=255)
+    param_set: list[BatchShardInput] = Field(min_length=1, max_length=10000)
+    #: 批次并发上限——批次不能把资源池占满
+    max_concurrency: int = Field(default=10, ge=1, le=1000)
+    priority: int = Field(default=100, ge=0, le=1000)
+    #: 所有分片共用的输入文件
+    inputs: list[JobInputModel] = Field(default_factory=list)
+
+
+class BatchResponse(BaseModel):
+    """批次响应。"""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    template_version_id: uuid.UUID
+    name: str
+    status: str
+    total_count: int = 0
+    success_count: int = 0
+    failed_count: int = 0
+    max_concurrency: int = 10
+    priority: int = 100
+    created_by: uuid.UUID | None = None
+    created_at: datetime | None = None
+    #: 分片状态分布（按任务状态计数）
+    status_distribution: dict[str, int] = Field(default_factory=dict)
+
+
+class BatchJobResponse(BaseModel):
+    """批次分片响应。"""
+
+    parameter_index: int
+    job_id: uuid.UUID
+    status: str
+    job_status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
