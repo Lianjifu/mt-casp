@@ -37,6 +37,7 @@ class Job:
     submitter_id: uuid.UUID | None = None
     name: str | None = None
     batch_id: uuid.UUID | None = None
+    workflow_step_id: uuid.UUID | None = None
     error_code: str | None = None
     error_message: str | None = None
     version: int = 1

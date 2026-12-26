@@ -137,12 +137,14 @@ class AuditLogRepository:
     def list_page(
         self,
         *,
-        tenant_id: uuid.UUID,
+        tenant_id: uuid.UUID | None = None,
         action: str | None = None,
         after: tuple[datetime, int] | None = None,
         limit: int = 50,
     ) -> list[Any]:
-        stmt = select(AuditLogModel).where(AuditLogModel.tenant_id == tenant_id)
+        stmt = select(AuditLogModel)
+        if tenant_id is not None:
+            stmt = stmt.where(AuditLogModel.tenant_id == tenant_id)
         if action is not None:
             stmt = stmt.where(AuditLogModel.action == action)
         if after is not None:

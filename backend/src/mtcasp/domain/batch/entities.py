@@ -2,6 +2,8 @@
 
 **批次是任务的集合，不是新的一等资源**——批次里的每个分片都是普通任务，
 走同一套校验、调度与计量。批次只额外提供并发上限与汇总视图。
+
+工作流同理——每一步都是普通任务，工作流只提供"上游产物喂给下游"的串联。
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from mtcasp.domain.enums import BatchStatus
+from mtcasp.domain.enums import BatchStatus, WorkflowRunStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,4 +48,34 @@ class BatchJob:
     parameter_index: int
     job_id: uuid.UUID
     status: str = "CREATED"
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowRun:
+    """一次工作流运行。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    project_id: uuid.UUID
+    definition: dict[str, Any] = field(default_factory=dict)
+    definition_version: int = 1
+    status: WorkflowRunStatus = WorkflowRunStatus.RUNNING
+    name: str | None = None
+    created_by: uuid.UUID | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowStep:
+    """工作流的一个步骤。"""
+
+    id: uuid.UUID
+    run_id: uuid.UUID
+    step_index: int
+    template_version_id: uuid.UUID
+    depends_on: list[int] = field(default_factory=list)
+    job_id: uuid.UUID | None = None
+    status: str = "PENDING"
+    error_message: str | None = None
     created_at: datetime | None = None

@@ -560,3 +560,37 @@ def test_heartbeat_marks_cluster_healthy(
     assert refreshed is not None
     assert refreshed.status == "HEALTHY"
     assert refreshed.last_heartbeat_at is not None
+
+
+def test_expired_lease_command_is_redelivered(
+    client: TestClient, workspace: dict[str, Any], db_session: Session
+) -> None:
+    """租约过期的命令会被重新领取——Executor 崩溃后靠这条自愈（EXE-02）。"""
+    _submit(client, workspace, "exec-lease-expired")
+    run_tick(db_session, config=CONFIG)
+
+    token = generate_executor_token()
+    ClusterRepository(db_session).set_executor_token(
+        workspace["cluster_id"],
+        hash_executor_token(token, secret=get_settings().api_config.jwt_secret),
+    )
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token}", "X-Cluster-Id": str(workspace["cluster_id"])}
+    first = client.get("/api/v1/executor/commands", headers=headers).json()["items"]
+    assert len(first) == 1
+
+    # 模拟 Executor 领走命令后就崩了：租约到期
+    db_session.execute(
+        ExecutorCommandModel.__table__.update()
+        .where(ExecutorCommandModel.id == uuid.UUID(first[0]["id"]))
+        .values(lease_until=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    db_session.commit()
+
+    second = client.get("/api/v1/executor/commands", headers=headers).json()["items"]
+    assert len(second) == 1
+    assert second[0]["id"] == first[0]["id"]
+
+    # 重新领取会续上新的租约——不会立刻又被领一遍
+    assert client.get("/api/v1/executor/commands", headers=headers).json()["items"] == []

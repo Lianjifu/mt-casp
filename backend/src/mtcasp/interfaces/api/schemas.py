@@ -37,6 +37,17 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=16)
 
 
+class ChangePasswordRequest(BaseModel):
+    """改密码请求。
+
+    **改完密码旧会话全部失效**——密码泄露之后，
+    拿着旧刷新令牌的人必须登出去。
+    """
+
+    current_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class TenantSummary(BaseModel):
     """租户摘要。"""
 
@@ -809,3 +820,100 @@ class BatchJobResponse(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     created_at: datetime | None = None
+
+
+class WorkflowInputMappingModel(BaseModel):
+    """工作流输入与上游产物的映射。
+
+    ``artifact_index`` 与 ``artifact_filename`` 二选一——
+    按序号取上游产物列表里的位置，或按文件名精确匹配。
+    """
+
+    role: str = Field(min_length=1, max_length=64)
+    #: 上游步骤序号
+    from_step: int = Field(ge=0)
+    artifact_index: int | None = Field(default=None, ge=0)
+    artifact_filename: str | None = Field(default=None, max_length=255)
+
+
+class WorkflowStepModel(BaseModel):
+    """工作流的一个步骤。"""
+
+    index: int = Field(ge=0)
+    template_version_id: uuid.UUID
+    name: str | None = Field(default=None, max_length=255)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    resource_request: dict[str, Any] = Field(default_factory=dict)
+    #: 前置步骤序号。不填就是链式（依赖上一步）。
+    depends_on: list[int] | None = None
+    inputs: list[WorkflowInputMappingModel] = Field(default_factory=list)
+
+
+class WorkflowDefinitionModel(BaseModel):
+    """工作流定义。有序步骤 + 依赖。"""
+
+    version: int = Field(default=1, ge=1)
+    steps: list[WorkflowStepModel] = Field(min_length=1, max_length=100)
+
+
+class WorkflowCreateRequest(BaseModel):
+    """创建工作流请求。"""
+
+    project_id: uuid.UUID
+    name: str | None = Field(default=None, max_length=255)
+    definition: WorkflowDefinitionModel
+
+
+class WorkflowStepResponse(BaseModel):
+    """工作流步骤响应。"""
+
+    step_index: int
+    template_version_id: uuid.UUID
+    depends_on: list[int] = Field(default_factory=list)
+    job_id: uuid.UUID | None = None
+    status: str
+    error_message: str | None = None
+    created_at: datetime | None = None
+
+
+class WorkflowRunResponse(BaseModel):
+    """工作流运行响应。"""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str | None = None
+    status: str
+    definition_version: int = 1
+    created_at: datetime | None = None
+    steps: list[WorkflowStepResponse] = Field(default_factory=list)
+    #: 步骤状态分布
+    status_distribution: dict[str, int] = Field(default_factory=dict)
+
+
+class BatchShardSummaryResponse(BaseModel):
+    """批次分片汇总。"""
+
+    parameter_index: int
+    job_id: uuid.UUID | None = None
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    duration_seconds: float = 0.0
+    artifact_count: int = 0
+    artifact_bytes: int = 0
+
+
+class BatchSummaryResponse(BaseModel):
+    """批次汇总。"""
+
+    batch_id: uuid.UUID
+    status: str
+    total: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    unfinished: int = 0
+    by_status: dict[str, int] = Field(default_factory=dict)
+    artifact_count: int = 0
+    artifact_bytes: int = 0
+    duration_seconds: float = 0.0
+    shards: list[BatchShardSummaryResponse] = Field(default_factory=list)

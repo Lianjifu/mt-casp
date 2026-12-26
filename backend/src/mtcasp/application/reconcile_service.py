@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mtcasp.application.usage_service import (
@@ -71,6 +72,7 @@ from mtcasp.infrastructure.observability.alerts import (
     status_mismatch_alert,
 )
 from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.infrastructure.observability.metrics import CLUSTER_HEARTBEAT_AGE
 
 logger = get_logger(__name__)
 
@@ -167,6 +169,16 @@ def record_attempt_status(
 # ---------------------------------------------------------------------------
 
 
+def _db_now(session: Session) -> datetime:
+    """数据库当前时刻。
+
+    **过期判定要和数据库时钟比**——``created_at`` 是数据库写的，
+    应用时钟慢半拍时，刚写的记录会被误判成"还没到时间"
+    （发件箱发布器也是这么处理的）。
+    """
+    return session.execute(select(func.now())).scalar_one()
+
+
 def reconcile_submissions(
     session: Session,
     *,
@@ -180,7 +192,7 @@ def reconcile_submissions(
     **不凭"没回答"就判失败**——只有 Executor 明确回答
     "没有这个作业"才判定未提交。集群失联时更不能判失败（REC-11）。
     """
-    current = now or datetime.now(UTC)
+    current = now or _db_now(session)
     jobs = JobRepository(session)
     repo = ReconciliationRepository(session)
     stale_before = current - timedelta(seconds=config.dispatch_stale_seconds)
@@ -754,6 +766,15 @@ def reconcile_clusters(
     clusters = ClusterRepository(session)
     repo = ReconciliationRepository(session)
     heartbeat_before = current - timedelta(seconds=config.cluster_heartbeat_timeout_seconds)
+
+    # 集群心跳时延（OBS-03）——看板上的"集群健康"面板读它
+    for known in clusters.list_all():
+        age = (
+            int((current - known.last_heartbeat_at).total_seconds())
+            if known.last_heartbeat_at
+            else config.cluster_heartbeat_timeout_seconds
+        )
+        CLUSTER_HEARTBEAT_AGE.labels(cluster=str(known.id)).set(age)
 
     count = 0
     for cluster_id in repo.stale_clusters(heartbeat_before=heartbeat_before):

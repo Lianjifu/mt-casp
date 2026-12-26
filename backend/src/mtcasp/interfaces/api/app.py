@@ -22,11 +22,15 @@ from mtcasp.domain.errors import (
 from mtcasp.domain.errors import (
     NotFoundError as DomainNotFound,
 )
+from mtcasp.domain.errors import (
+    PayloadTooLargeError as DomainPayloadTooLarge,
+)
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.interfaces.api.errors import ErrorCode, ErrorDetail, ErrorResponse, PlatformError
 from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
 from mtcasp.interfaces.api.routers import (
     admin_resources,
+    admin_tenants,
     artifacts,
     auth,
     batches,
@@ -39,6 +43,7 @@ from mtcasp.interfaces.api.routers import (
     projects,
     quotas,
     usage,
+    workflows,
 )
 from mtcasp.settings import Settings, get_settings
 
@@ -139,6 +144,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=409,
         )
 
+    @app.exception_handler(DomainPayloadTooLarge)
+    async def _handle_payload_too_large(
+        request: Request, exc: DomainPayloadTooLarge
+    ) -> JSONResponse:
+        return _error_response(
+            request,
+            code=ErrorCode.PAYLOAD_TOO_LARGE,
+            message=exc.message,
+            status_code=413,
+            details=exc.details,
+        )
+
     @app.exception_handler(RequestValidationError)
     async def _handle_validation_error(
         request: Request, exc: RequestValidationError
@@ -182,7 +199,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(quotas.router)
     app.include_router(usage.router)
     app.include_router(batches.router)
+    app.include_router(workflows.router)
     app.include_router(admin_resources.router)
+    app.include_router(admin_tenants.router)
     app.include_router(executor.router)
     app.include_router(files.router)
 

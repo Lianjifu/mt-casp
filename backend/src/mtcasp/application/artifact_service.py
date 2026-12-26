@@ -25,6 +25,7 @@ from mtcasp.infrastructure.db.artifact_repositories import ArtifactRecord, Artif
 from mtcasp.infrastructure.db.result_repositories import ResultSummaryRepository
 from mtcasp.infrastructure.object_storage.client import ObjectStorage, StorageError
 from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.infrastructure.observability.metrics import ARCHIVE_TOTAL
 from mtcasp.parsers.base import (
     ArtifactInput,
     ParseRequest,
@@ -342,4 +343,6 @@ def _archive(
             continue
         merged = {**record.metadata, **metadata}
         repo.update_metadata(record.id, metadata=merged, retention_class=retention_class)
+    # 归档成功率（OBS-03）——校验和不对的算失败
+    ARCHIVE_TOTAL.labels(result="ok" if verified else "checksum_mismatch").inc(len(artifacts))
     return verified

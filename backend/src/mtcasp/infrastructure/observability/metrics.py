@@ -1,17 +1,28 @@
-"""指标埋点（SCH-11）。
+"""指标埋点（OBS-01、OBS-03）。
 
 **指标回答"现在怎么样"，告警回答"出问题了"**——两者都要，
 但别拿指标当告警条件（告警走 ``alerts.py``，指标走这里）。
 
-口径：
+**指标清单与设计文档 §12 一一对应**——清单变了文档也要改，
+两边对不上就等于没有清单。
 
-| 指标 | 含义 |
-| --- | --- |
-| ``mtcasp_scheduler_queue_depth`` | 排队中的任务数 |
-| ``mtcasp_scheduler_dispatch_total`` | 派发结果计数（按 dispatched/deferred/rejected 分） |
-| ``mtcasp_scheduler_wait_seconds`` | 任务从排队到被派发的等待时长 |
-| ``mtcasp_scheduler_tick_seconds`` | 单轮调度耗时 |
-| ``mtcasp_batch_shards_total`` | 分片生成计数 |
+**label 取值集合是稳定的**——高基数 label（任务 ID、文件名）
+会把时序库撑爆，所以只允许用状态、结果、类型这类有限取值。
+
+| 指标 | 类型 | 用途 |
+| --- | --- | --- |
+| ``mtcasp_api_request_duration_seconds{method,path,status}`` | Histogram | API 延迟 |
+| ``mtcasp_scheduler_queue_depth`` | Gauge | 队列积压 |
+| ``mtcasp_scheduler_dispatch_total{result}`` | Counter | 派发成功率 |
+| ``mtcasp_scheduler_wait_seconds`` | Histogram | 排队时间分布 |
+| ``mtcasp_scheduler_tick_seconds`` | Histogram | 单轮调度耗时 |
+| ``mtcasp_job_status_total{status}`` | Counter | 任务状态流转 |
+| ``mtcasp_cluster_heartbeat_age_seconds{cluster}`` | Gauge | 集群健康 |
+| ``mtcasp_artifact_archive_total{result}`` | Counter | 归档成功率 |
+| ``mtcasp_usage_metering_deviation_ratio`` | Gauge | 计量一致性 |
+| ``mtcasp_executor_command_latency_seconds{type}`` | Histogram | Executor 指令时延 |
+| ``mtcasp_storage_usage_ratio{tenant,project}`` | Gauge | 存储占用比例 |
+| ``mtcasp_batch_shards_total{result}`` | Counter | 分片生成 |
 
 **进程内指标**——单实例部署够用；多实例部署时把 registry 换成共享存储即可，
 采集点不用动。
@@ -22,6 +33,14 @@ from __future__ import annotations
 from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram, generate_latest
+
+#: API 延迟
+API_REQUEST_DURATION = Histogram(
+    "mtcasp_api_request_duration_seconds",
+    "API 请求耗时（秒）",
+    labelnames=("method", "path", "status"),
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
 
 #: 排队深度
 QUEUE_DEPTH = Gauge(
@@ -48,6 +67,48 @@ TICK_SECONDS = Histogram(
     "mtcasp_scheduler_tick_seconds",
     "单轮调度耗时（秒）",
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10),
+)
+
+#: 任务状态流转
+JOB_STATUS_TOTAL = Counter(
+    "mtcasp_job_status_total",
+    "任务状态流转计数",
+    ["status"],
+)
+
+#: 集群心跳时延
+CLUSTER_HEARTBEAT_AGE = Gauge(
+    "mtcasp_cluster_heartbeat_age_seconds",
+    "距上次心跳的秒数",
+    ["cluster"],
+)
+
+#: 归档结果
+ARCHIVE_TOTAL = Counter(
+    "mtcasp_artifact_archive_total",
+    "归档结果计数",
+    ["result"],
+)
+
+#: 计量偏差
+USAGE_DEVIATION_RATIO = Gauge(
+    "mtcasp_usage_metering_deviation_ratio",
+    "平台计量与调度器记账的偏差比例",
+)
+
+#: Executor 指令时延
+COMMAND_LATENCY = Histogram(
+    "mtcasp_executor_command_latency_seconds",
+    "Executor 指令从下发到回执的时延（秒）",
+    ["type"],
+    buckets=(1, 5, 30, 60, 300, 900, 3600),
+)
+
+#: 存储占用比例
+STORAGE_USAGE_RATIO = Gauge(
+    "mtcasp_storage_usage_ratio",
+    "存储占用占配额的比例",
+    ["tenant", "project"],
 )
 
 #: 分片生成

@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Query
 from sqlalchemy.orm import Session
 
+from mtcasp.application.audit_service import AuditAction, record_audit
 from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
@@ -189,5 +190,18 @@ def batch_download_urls(
                 url=storage.presign_get(record.object_key, payload.expires_seconds),
                 expires_in=payload.expires_seconds,
             )
+        )
+    # 下载授权要留痕（SEC-04）——谁在什么时候拿到了哪些产物的下载链接
+    if items:
+        record_audit(
+            session,
+            action=AuditAction.FILE_DOWNLOAD,
+            resource_type="artifact",
+            tenant_id=ctx.tenant_id,
+            actor_user_id=ctx.user_id,
+            detail={
+                "artifact_ids": [str(item.artifact_id) for item in items],
+                "skipped": [str(item) for item in skipped],
+            },
         )
     return BatchDownloadResponse(items=items, skipped=skipped)

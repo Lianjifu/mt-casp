@@ -1,11 +1,12 @@
-"""批次用例（DB-20、API-13、SCH-07）。
+"""批次用例（DB-20、API-13、SCH-07、RUN-11）。
 
 **批次不是新的一等资源**——批次里的每个分片都是普通任务，
 走同一套校验、调度、计量与取消流程。批次额外提供：
 
 - 一组参数的批量提交（``param_set``）；
 - 一个并发上限（``max_concurrency``）——批次不能把资源池占满；
-- 一个汇总视图（成功/失败计数、状态分布）。
+- 一个汇总视图（成功/失败计数、状态分布）；
+- 一个结果打包导出（成功分片的产物打成一个压缩包）。
 
 **分片是异步生成的**：创建批次只落参数集，
 由后台分片任务（调度器的一轮）补齐任务。
@@ -17,7 +18,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -33,9 +36,12 @@ from mtcasp.domain.batch.sharding import (
     shard_idempotency_key,
 )
 from mtcasp.domain.enums import BatchStatus, JobStatus
-from mtcasp.domain.errors import ConflictError, NotFoundError
+from mtcasp.domain.errors import ConflictError, NotFoundError, PayloadTooLargeError
+from mtcasp.domain.job.entities import Job
+from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
 from mtcasp.infrastructure.db.batch_repositories import BatchJobRepository, BatchRepository
 from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.object_storage.client import ObjectStorage, StorageError
 from mtcasp.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -50,8 +56,33 @@ CSV_COLUMNS = (
     "finished_at",
 )
 
+#: 汇总导出 CSV 的固定列。
+SUMMARY_CSV_COLUMNS = (
+    "parameter_index",
+    "job_id",
+    "status",
+    "duration_seconds",
+    "artifact_count",
+    "artifact_bytes",
+    "error_code",
+)
+
 #: 分片生成时一次性处理的分片数上限——一次生成太多会长时间占着事务。
 DEFAULT_SHARD_CHUNK = 50
+
+#: 结果打包的默认上限——一个包不能把内存吃光。
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
+
+#: 压缩包内产物的目录前缀。
+ARCHIVE_RESULTS_DIR = "results"
+
+#: 压缩包内清单与汇总的文件名。
+ARCHIVE_MANIFEST = "manifest.json"
+ARCHIVE_SUMMARY = "summary.csv"
+
+#: 压缩包内条目使用固定时间戳——**同样的内容导出出同样的字节**，
+#: 下游才能用校验和判断"结果有没有变"。
+_ARCHIVE_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +125,7 @@ def create_batch(
     if not shards:
         raise ShardingError("参数集不能为空")
 
-    _validate_shards(session, shards=shards, command=command)
+    _validate_shards(session, tenant_id=tenant_id, shards=shards, command=command)
 
     return BatchRepository(session).create(
         tenant_id=tenant_id,
@@ -321,9 +352,245 @@ def export_failures_csv(session: Session, *, batch_id: uuid.UUID) -> str:
     return buffer.getvalue()
 
 
+@dataclass(frozen=True, slots=True)
+class BatchShardSummary:
+    """一个分片的汇总。"""
+
+    parameter_index: int
+    job_id: uuid.UUID | None
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    duration_seconds: float = 0.0
+    artifact_count: int = 0
+    artifact_bytes: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BatchSummary:
+    """批次汇总。"""
+
+    batch_id: uuid.UUID
+    status: str
+    total: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    unfinished: int = 0
+    by_status: dict[str, int] = field(default_factory=dict)
+    artifact_count: int = 0
+    artifact_bytes: int = 0
+    duration_seconds: float = 0.0
+    shards: list[BatchShardSummary] = field(default_factory=list)
+
+
+def summarize_batch(session: Session, *, batch_id: uuid.UUID) -> BatchSummary:
+    """批次汇总。
+
+    **状态按任务实际状态算**——分片行上的状态可能滞后，
+    汇总看的是任务的真实状态。
+    """
+    batch = BatchRepository(session).get_any(batch_id)
+    if batch is None:
+        raise NotFoundError("批次不存在")
+
+    jobs = JobRepository(session)
+    artifacts = ArtifactRepository(session)
+    shards: list[BatchShardSummary] = []
+    by_status: dict[str, int] = {}
+
+    for item in BatchJobRepository(session).list_for_batch(batch_id=batch_id, limit=10**6):
+        job = jobs.get_any(item.job_id)
+        status = job.status.value if job else "UNKNOWN"
+        by_status[status] = by_status.get(status, 0) + 1
+
+        count = 0
+        size = 0
+        if job is not None:
+            records = artifacts.list_for_job(job.id)
+            count = len(records)
+            size = sum(record.size_bytes for record in records)
+
+        shards.append(
+            BatchShardSummary(
+                parameter_index=item.parameter_index,
+                job_id=item.job_id,
+                status=status,
+                error_code=job.error_code if job else None,
+                error_message=job.error_message if job else None,
+                duration_seconds=_duration_seconds(job),
+                artifact_count=count,
+                artifact_bytes=size,
+            )
+        )
+
+    succeeded = by_status.get(JobStatus.SUCCEEDED.value, 0)
+    failed = sum(
+        by_status.get(status.value, 0)
+        for status in (JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.REJECTED)
+    )
+    total = len(shards)
+    return BatchSummary(
+        batch_id=batch.id,
+        status=batch.status.value,
+        total=total,
+        succeeded=succeeded,
+        failed=failed,
+        unfinished=total - succeeded - failed,
+        by_status=by_status,
+        artifact_count=sum(item.artifact_count for item in shards),
+        artifact_bytes=sum(item.artifact_bytes for item in shards),
+        duration_seconds=sum(item.duration_seconds for item in shards),
+        shards=shards,
+    )
+
+
+def export_results_archive(
+    session: Session,
+    *,
+    batch_id: uuid.UUID,
+    storage: ObjectStorage,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+) -> bytes:
+    """把成功分片的产物打成一个压缩包。
+
+    包里有三样东西：产物目录 ``results/param_<序号>/``、
+    ``manifest.json``（清单）与 ``summary.csv``（分片汇总）。
+
+    **内容缺失不中断导出**——对象存储读不到的文件记进清单的
+    ``archived: false``，其余产物照常打包。整批导出因此不会因为
+    一个坏文件而全盘失败。
+
+    **字节稳定**——条目时间戳固定、清单里不含生成时刻，
+    同样的结果导出出同样的字节，下游才能用校验和判断结果有没有变。
+    """
+    batch = BatchRepository(session).get_any(batch_id)
+    if batch is None:
+        raise NotFoundError("批次不存在")
+
+    jobs = JobRepository(session)
+    artifacts = ArtifactRepository(session)
+    buffer = io.BytesIO()
+    manifest_shards: list[dict[str, Any]] = []
+    total_bytes = 0
+
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for item in BatchJobRepository(session).list_for_batch(batch_id=batch_id, limit=10**6):
+            job = jobs.get_any(item.job_id)
+            status = job.status.value if job else "UNKNOWN"
+            entry: dict[str, Any] = {
+                "parameter_index": item.parameter_index,
+                "job_id": str(item.job_id),
+                "status": status,
+                "duration_seconds": _duration_seconds(job),
+                "error_code": job.error_code if job else None,
+                "artifacts": [],
+            }
+            if job is not None and job.status == JobStatus.SUCCEEDED:
+                for record in artifacts.list_for_job(job.id):
+                    path = (
+                        f"{ARCHIVE_RESULTS_DIR}/param_{item.parameter_index:04d}"
+                        f"/{record.filename}"
+                    )
+                    try:
+                        content = storage.get(record.object_key)
+                    except StorageError:
+                        logger.warning(
+                            "batch_archive_read_failed",
+                            batch_id=str(batch.id),
+                            artifact_id=str(record.id),
+                        )
+                        entry["artifacts"].append(
+                            {
+                                "path": path,
+                                "filename": record.filename,
+                                "size_bytes": record.size_bytes,
+                                "checksum_sha256": record.checksum_sha256,
+                                "archived": False,
+                            }
+                        )
+                        continue
+                    total_bytes += len(content)
+                    if total_bytes > max_bytes:
+                        raise PayloadTooLargeError(
+                            "结果打包超过上限",
+                            {"max_bytes": max_bytes, "batch_id": str(batch.id)},
+                        )
+                    _write_entry(archive, path, content)
+                    entry["artifacts"].append(
+                        {
+                            "path": path,
+                            "filename": record.filename,
+                            "size_bytes": record.size_bytes,
+                            "checksum_sha256": record.checksum_sha256,
+                            "archived": True,
+                        }
+                    )
+            manifest_shards.append(entry)
+
+        summary = summarize_batch(session, batch_id=batch.id)
+        manifest = {
+            "batch_id": str(batch.id),
+            "name": batch.name,
+            "project_id": str(batch.project_id),
+            "status": batch.status.value,
+            "total_count": summary.total,
+            "success_count": summary.succeeded,
+            "failed_count": summary.failed,
+            "shards": manifest_shards,
+        }
+        _write_entry(
+            archive,
+            ARCHIVE_MANIFEST,
+            json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8"),
+        )
+        _write_entry(archive, ARCHIVE_SUMMARY, _summary_csv(summary).encode("utf-8"))
+
+    return buffer.getvalue()
+
+
+def _summary_csv(summary: BatchSummary) -> str:
+    """分片汇总 CSV。"""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(SUMMARY_CSV_COLUMNS)
+    for shard in summary.shards:
+        writer.writerow(
+            [
+                str(shard.parameter_index),
+                str(shard.job_id or ""),
+                shard.status,
+                f"{shard.duration_seconds:.3f}",
+                str(shard.artifact_count),
+                str(shard.artifact_bytes),
+                shard.error_code or "",
+            ]
+        )
+    return buffer.getvalue()
+
+
+def _write_entry(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
+    """写入一个条目。**时间戳固定**——保证导出结果字节稳定。"""
+    info = zipfile.ZipInfo(path, date_time=_ARCHIVE_TIMESTAMP)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    archive.writestr(info, content)
+
+
+def _duration_seconds(job: Job | None) -> float:
+    """任务耗时（秒）。**没跑完的任务没有耗时**。"""
+    if job is None:
+        return 0.0
+    started = job.started_at
+    finished = job.finished_at
+    if started is None or finished is None:
+        return 0.0
+    return max(0.0, (finished - started).total_seconds())
+
+
 def _validate_shards(
     session: Session,
     *,
+    tenant_id: uuid.UUID,
     shards: list[Shard],
     command: CreateBatchCommand,
 ) -> None:
@@ -339,7 +606,9 @@ def _validate_shards(
     )
 
     templates = TemplateRepository(session)
-    template = templates.get(command.template_version_id)
+    template = templates.get_visible(
+        tenant_id=tenant_id, template_version_id=command.template_version_id
+    )
     if template is None:
         raise NotFoundError("模板版本不存在")
     app_version = ApplicationRepository(session).get_version(template.application_version_id)

@@ -33,6 +33,7 @@ class ErrorCode(StrEnum):
     INVALID_TRANSITION = "INVALID_TRANSITION"
     CONCURRENT_MODIFICATION = "CONCURRENT_MODIFICATION"
     RATE_LIMITED = "RATE_LIMITED"
+    PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -60,6 +61,7 @@ __all__ = [
     "NotFoundError",
     "PlatformError",
     "QuotaExceededError",
+    "RateLimitedError",
     "UnauthorizedError",
     "ValidationFailedError",
 ]
@@ -106,6 +108,13 @@ class ForbiddenError(PlatformError):
 class UnauthorizedError(PlatformError):
     def __init__(self, message: str = "未认证或令牌已失效") -> None:
         super().__init__(message, code=ErrorCode.UNAUTHORIZED, status_code=401)
+
+
+class RateLimitedError(PlatformError):
+    """请求过于频繁。"""
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, details=details, code=ErrorCode.RATE_LIMITED, status_code=429)
 
 
 class QuotaExceededError(PlatformError):

@@ -31,24 +31,47 @@ class Cursor:
     id: uuid.UUID
 
 
+@dataclass(frozen=True, slots=True)
+class IntCursor:
+    """整数主键的游标位置（审计日志这类自增主键）。"""
+
+    created_at: datetime
+    id: int
+
+
 def encode_cursor(created_at: datetime, entity_id: uuid.UUID) -> str:
     """把位置编码成不透明字符串。"""
-    raw = json.dumps(
-        {"t": created_at.isoformat(), "i": str(entity_id)}, separators=(",", ":")
-    ).encode()
+    return _encode(created_at, str(entity_id))
+
+
+def encode_int_cursor(created_at: datetime, entity_id: int) -> str:
+    """整数主键的游标编码。"""
+    return _encode(created_at, str(entity_id))
+
+
+def _encode(created_at: datetime, id_text: str) -> str:
+    raw = json.dumps({"t": created_at.isoformat(), "i": id_text}, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def decode_cursor(cursor: str) -> Cursor:
     """解析游标，非法格式抛 ``ValidationFailedError``。"""
+    created_at, id_text = _decode(cursor)
+    return Cursor(created_at=created_at, id=uuid.UUID(id_text))
+
+
+def decode_int_cursor(cursor: str) -> IntCursor:
+    """解析整数主键的游标。"""
+    created_at, id_text = _decode(cursor)
+    return IntCursor(created_at=created_at, id=int(id_text))
+
+
+def _decode(cursor: str) -> tuple[datetime, str]:
     try:
         padding = "=" * (-len(cursor) % 4)
         raw = base64.urlsafe_b64decode(cursor + padding)
         payload: dict[str, Any] = json.loads(raw)
-        return Cursor(
-            created_at=datetime.fromisoformat(str(payload["t"])),
-            id=uuid.UUID(str(payload["i"])),
-        )
+        return datetime.fromisoformat(str(payload["t"])), str(payload["i"])
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValidationFailedError("分页游标非法", {"cursor": cursor}) from exc
 
@@ -72,6 +95,17 @@ def paginate(items: list[T], limit: int, cursor_of: Any) -> Page[T]:
     if has_more and visible:
         last = visible[-1]
         next_cursor = encode_cursor(cursor_of(last).created_at, cursor_of(last).id)
+    return Page[T](items=visible, next_cursor=next_cursor)
+
+
+def paginate_int(items: list[T], limit: int, cursor_of: Any) -> Page[T]:
+    """整数主键实体的分页响应。"""
+    has_more = len(items) > limit
+    visible = items[:limit]
+    next_cursor = None
+    if has_more and visible:
+        last = visible[-1]
+        next_cursor = encode_int_cursor(cursor_of(last).created_at, cursor_of(last).id)
     return Page[T](items=visible, next_cursor=next_cursor)
 
 

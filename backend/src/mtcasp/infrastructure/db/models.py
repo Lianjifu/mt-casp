@@ -25,7 +25,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import CITEXT, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, CITEXT, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mtcasp.infrastructure.db.base import Base, TimestampMixin
@@ -439,6 +439,10 @@ class Job(Base, TimestampMixin):
     #: 所属批次。批次取消与汇总都靠这一列；普通任务为空。
     batch_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("batches.id", ondelete="SET NULL"), nullable=True
+    )
+    #: 所属工作流步骤。步骤推进靠这一列回找工作流。
+    workflow_step_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workflow_steps.id", ondelete="SET NULL"), nullable=True
     )
     template_version_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("template_versions.id"), nullable=False
@@ -1050,6 +1054,70 @@ class BatchJob(Base):
     )
 
 
+class WorkflowRun(Base):
+    """工作流：有序步骤 + 依赖。
+
+    **工作流不是新的一等资源**——每一步都是普通任务。
+    运行体只保存定义与汇总状态。
+    """
+
+    __tablename__ = "workflow_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    #: 定义快照：有序步骤 + 依赖
+    definition: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    definition_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="RUNNING")
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WorkflowStep(Base):
+    """工作流步骤。
+
+    ``UNIQUE (run_id, step_index)`` 保证同一步骤只登记一次——
+    重复推进时靠它挡住第二个任务。
+    """
+
+    __tablename__ = "workflow_steps"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    step_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    template_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("template_versions.id"), nullable=False
+    )
+    #: 前置步骤序号数组（MVP 为链式）
+    depends_on: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'::int[]")
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("run_id", "step_index", name="uq_workflow_steps_run_index"),)
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -1146,3 +1214,6 @@ Index("ix_batches_tenant_created", Batch.tenant_id, Batch.created_at.desc())
 Index("ix_batches_status", Batch.status)
 Index("ix_batch_jobs_job_id", BatchJob.job_id)
 Index("ix_jobs_batch_id", Job.batch_id)
+Index("ix_workflow_runs_tenant_created", WorkflowRun.tenant_id, WorkflowRun.created_at.desc())
+Index("ix_workflow_steps_job_id", WorkflowStep.job_id)
+Index("ix_jobs_workflow_step_id", Job.workflow_step_id)

@@ -36,6 +36,11 @@ from mtcasp.cluster_executor.core.status_reporter import StatusReporter
 from mtcasp.cluster_executor.core.workspace import WorkspaceLayout
 from mtcasp.cluster_executor.store.local_store import LocalStore
 from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.infrastructure.observability.tracing import (
+    bind_trace_context,
+    trace_context_from_payload,
+    unbind_trace_context,
+)
 
 logger = get_logger(__name__)
 
@@ -79,29 +84,43 @@ class CommandExecutor:
     def execute(self, command_id: uuid.UUID, command_type: str, payload: dict[str, Any]) -> None:
         """执行一条命令并回执。
 
-        **命令幂等**：已处理过的命令直接跳过，不重复执行。
+        **命令幂等**：已处理完的命令直接跳过，不重复执行；
+        执行到一半被打断的命令（本地还是处理中）重新执行一遍。
         """
         if not self._store.claim_command(command_id=command_id, command_type=command_type):
-            # 之前处理过——不重复执行，只回执既有结果
-            existing = self._store.get_command(command_id)
-            result = (existing or {}).get("result", {})
-            status = (existing or {}).get("status", "DONE")
-            self._platform.ack_command(command_id, status=status, result=result)
-            return
+            existing = self._store.get_command(command_id) or {}
+            status = existing.get("status", "DONE")
+            if status != "PROCESSING":
+                # 之前处理完了——不重复执行，只回执既有结果
+                self._platform.ack_command(
+                    command_id, status=status, result=existing.get("result", {})
+                )
+                return
+            # 上次执行到一半进程就断了——重新执行一遍。
+            # 提交按 attempt 只记一次、采集覆盖同名产物，重跑是安全的。
 
+        # 链路上下文（OBS-02）：从命令载荷里取出 traceparent，
+        # 处理期间绑定到日志与出站请求上
+        trace_context = trace_context_from_payload(payload)
+        if trace_context is not None:
+            bind_trace_context(trace_context)
         try:
-            result = self._dispatch(command_type, payload)
-        except (CommandError, SchedulerError, ScriptRenderError) as exc:
-            self._store.finish_command(
-                command_id=command_id,
-                status="FAILED",
-                result={"error_message": str(exc)},
-            )
-            self._platform.ack_command(command_id, status="FAILED", error_message=str(exc))
-            return
+            try:
+                result = self._dispatch(command_type, payload)
+            except (CommandError, SchedulerError, ScriptRenderError) as exc:
+                self._store.finish_command(
+                    command_id=command_id,
+                    status="FAILED",
+                    result={"error_message": str(exc)},
+                )
+                self._platform.ack_command(command_id, status="FAILED", error_message=str(exc))
+                return
 
-        self._store.finish_command(command_id=command_id, status="DONE", result=result)
-        self._platform.ack_command(command_id, status="DONE", result=result)
+            self._store.finish_command(command_id=command_id, status="DONE", result=result)
+            self._platform.ack_command(command_id, status="DONE", result=result)
+        finally:
+            if trace_context is not None:
+                unbind_trace_context()
 
     def _dispatch(self, command_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         """按命令类型分发。"""

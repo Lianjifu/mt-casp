@@ -50,3 +50,16 @@ class ConflictError(DomainError):
         super().__init__(message)
         self.message = message
         self.details = details or {}
+
+
+class PayloadTooLargeError(DomainError):
+    """载荷超过上限——打包导出装不下。"""
+
+    def __init__(
+        self,
+        message: str = "载荷超过上限",
+        details: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}

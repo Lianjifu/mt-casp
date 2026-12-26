@@ -90,6 +90,10 @@ def ensure_capability(
     """校验能力，不具备则抛 403。
 
     返回求值结果——调用方常常还要用其中的角色做后续判断。
+
+    **平台管理员访问科研数据要留痕**（SEC-04）：
+    允许与拒绝都写审计；被拒绝的那条用独立事务写，
+    否则请求失败回滚时审计也跟着没了。
     """
     from mtcasp.interfaces.api.errors import ForbiddenError
 
@@ -101,9 +105,50 @@ def ensure_capability(
         is_platform_admin=is_platform_admin,
         has_data_grant=has_data_grant,
     )
-    if not roles.allows(capability):
+    allowed = roles.allows(capability)
+    if is_platform_admin and capability in DATA_CAPABILITIES:
+        _audit_admin_data_access(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            project_id=project_id,
+            capability=capability,
+            allowed=allowed,
+        )
+    if not allowed:
         raise ForbiddenError(f"缺少权限: {capability}")
     return roles
+
+
+#: 属于"科研数据"的能力——平台管理员访问它们要留痕。
+DATA_CAPABILITIES: frozenset[Capability] = frozenset(
+    {
+        Capability.PROJECT_READ,
+        Capability.JOB_READ,
+        Capability.FILE_READ,
+    }
+)
+
+
+def _audit_admin_data_access(
+    *,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    project_id: uuid.UUID,
+    capability: Capability,
+    allowed: bool,
+) -> None:
+    """平台管理员的数据访问审计。"""
+    from mtcasp.application.audit_service import AuditAction, record_audit_durable
+
+    record_audit_durable(
+        action=AuditAction.ADMIN_DATA_ACCESS,
+        resource_type="project",
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        resource_id=str(project_id),
+        result="ALLOW" if allowed else "DENY",
+        detail={"capability": capability.value},
+    )
 
 
 def _shared_permission(

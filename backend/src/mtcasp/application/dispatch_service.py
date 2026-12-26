@@ -453,6 +453,9 @@ def _submit_payload(
         derive_entry_arguments,
         derive_parameter_specs,
     )
+    from mtcasp.infrastructure.observability.tracing import current_traceparent
+
+    header = current_traceparent()
 
     return {
         "job_id": str(job.id),
@@ -472,6 +475,9 @@ def _submit_payload(
         "inputs": job.input_manifest,
         "template": {"name": template.name, "version": template.version},
         "timeout_seconds": request.max_runtime_seconds,
+        # 链路上下文（OBS-02）——平台与集群不在同一个进程里，
+        # traceparent 只能靠载荷传过去
+        **({"traceparent": header} if header else {}),
     }
 
 

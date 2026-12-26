@@ -424,3 +424,139 @@ def test_scheduler_batch_tick_generates_shards(
     batch = BatchRepository(db_session).get_any(uuid.UUID(batch_id))
     assert batch is not None
     assert batch.status == BatchStatus.RUNNING.value
+
+
+# ---- 汇总与结果打包 ----
+
+
+def test_batch_summary_reports_shard_states(
+    db_session: Session, client: TestClient, headers: dict[str, str], workspace: dict[str, Any]
+) -> None:
+    """批次汇总按任务的实际状态算。"""
+    batch_id = _create(client, headers, workspace)
+    batch = BatchRepository(db_session).get_any(uuid.UUID(batch_id))
+    assert batch is not None
+    generate_shards(db_session, batch=batch)
+    db_session.commit()
+
+    shard = BatchJobRepository(db_session).list_for_batch(batch_id=batch.id, limit=1)[0]
+    db_session.execute(
+        JobModel.__table__.update()
+        .where(JobModel.id == shard.job_id)
+        .values(status=JobStatus.SUCCEEDED.value)
+    )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/batches/{batch_id}/summary", headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 3
+    assert body["succeeded"] == 1
+    assert body["unfinished"] == 2
+    assert len(body["shards"]) == 3
+    assert body["by_status"]["SUCCEEDED"] == 1
+
+
+def test_results_archive_contains_artifacts_and_manifest(
+    db_session: Session, client: TestClient, headers: dict[str, str], workspace: dict[str, Any]
+) -> None:
+    """成功分片的产物打成一个包——外加清单与汇总。"""
+    import io
+    import zipfile
+
+    from mtcasp.domain.enums import ArtifactKind
+    from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
+    from mtcasp.infrastructure.object_storage.client import build_object_storage
+    from mtcasp.settings import get_settings
+
+    batch_id = _create(client, headers, workspace)
+    batch = BatchRepository(db_session).get_any(uuid.UUID(batch_id))
+    assert batch is not None
+    generate_shards(db_session, batch=batch)
+    db_session.commit()
+
+    shard = BatchJobRepository(db_session).list_for_batch(batch_id=batch.id, limit=1)[0]
+    db_session.execute(
+        JobModel.__table__.update()
+        .where(JobModel.id == shard.job_id)
+        .values(status=JobStatus.SUCCEEDED.value)
+    )
+    db_session.commit()
+
+    storage = build_object_storage(get_settings())
+    object_key = f"{workspace['tenant_id']}/{workspace['project_id']}/CONTCAR"
+    storage.put(object_key, b"hello contcar")
+    ArtifactRepository(db_session).create(
+        tenant_id=workspace["tenant_id"],
+        project_id=workspace["project_id"],
+        job_id=shard.job_id,
+        attempt_id=None,
+        kind=ArtifactKind.OUTPUT,
+        filename="CONTCAR",
+        object_key=object_key,
+        size_bytes=13,
+        checksum_sha256="a" * 64,
+    )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/batches/{batch_id}/results", headers=headers)
+    assert response.status_code == 200, response.text
+
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert "manifest.json" in names
+        assert "summary.csv" in names
+        path = f"results/param_{shard.parameter_index:04d}/CONTCAR"
+        assert path in names
+        assert archive.read(path) == b"hello contcar"
+
+        import json
+
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["batch_id"] == batch_id
+        assert len(manifest["shards"]) == 3
+
+
+def test_results_archive_skips_missing_objects(
+    db_session: Session, client: TestClient, headers: dict[str, str], workspace: dict[str, Any]
+) -> None:
+    """对象存储里读不到的文件记进清单——一个坏文件不该让整批下不下来。"""
+    import io
+    import json
+    import zipfile
+
+    from mtcasp.domain.enums import ArtifactKind
+    from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
+
+    batch_id = _create(client, headers, workspace)
+    batch = BatchRepository(db_session).get_any(uuid.UUID(batch_id))
+    assert batch is not None
+    generate_shards(db_session, batch=batch)
+    db_session.commit()
+
+    shard = BatchJobRepository(db_session).list_for_batch(batch_id=batch.id, limit=1)[0]
+    db_session.execute(
+        JobModel.__table__.update()
+        .where(JobModel.id == shard.job_id)
+        .values(status=JobStatus.SUCCEEDED.value)
+    )
+    ArtifactRepository(db_session).create(
+        tenant_id=workspace["tenant_id"],
+        project_id=workspace["project_id"],
+        job_id=shard.job_id,
+        attempt_id=None,
+        kind=ArtifactKind.OUTPUT,
+        filename="MISSING",
+        object_key=f"{workspace['tenant_id']}/{workspace['project_id']}/MISSING",
+        size_bytes=10,
+        checksum_sha256="b" * 64,
+    )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/batches/{batch_id}/results", headers=headers)
+    assert response.status_code == 200, response.text
+
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        failed = [item for item in manifest["shards"] if item["artifacts"]]
+        assert failed[0]["artifacts"][0]["archived"] is False

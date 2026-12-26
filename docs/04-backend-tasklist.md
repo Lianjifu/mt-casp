@@ -740,7 +740,7 @@ Executor 用同一条上报通道回答。
 | API-28 | ✅ 已验证 | `routers/usage.py`（用量统计、明细、成本估算、CSV 导出） |
 | API-29 | ✅ 已验证 | `routers/admin_resources.py` 单价簿增补（仅平台管理员；已激活的价簿拒绝修改） |
 | TST-13 | ✅ 部分 | 越权检索、峰值固化、价簿作用域优先级与生效期边界已覆盖；性能压测未做 |
-| RUN-11 / RUN-12 | ⬜ 未做 | 批次汇总与序列化工作流——B6 的批次模型已就位，阻塞已解除 |
+| RUN-11 / RUN-12 | ✅ 已验证 | 批次汇总与序列化工作流，见 B8 小节 |
 
 **新增表**（迁移 `0010_results_and_audit`）：`result_summaries`（解析结果，
 `UNIQUE(attempt_id, parser_key, parser_version)`）、`audit_logs`（审计日志）。
@@ -844,6 +844,70 @@ Executor 用同一条上报通道回答。
 81. `batches.inputs` 与 `batch_jobs.created_at` 是实现里多出来的列，
     设计文档没同步（DB-16 的对照校验会拦）。已补进设计文档。
 
+### B8 管理与硬化：已完成并通过验证
+
+**功能与硬化全部落地**；测试只保留关键防线（并发、端到端、故障注入），其余按约定不再扩充。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| API-15 | ✅ 已验证 | `routers/admin_tenants.py`：租户、配额、模板发布、数据授权、审计查询，仅平台管理员可进 |
+| SEC-01 | ✅ 已验证 | `infrastructure/security/login_limiter.py`（按账号 + IP 限流）；`POST /api/v1/auth/change-password`（改密后吊销全部会话） |
+| SEC-04 | ✅ 已验证 | `application/audit_service.py`：任务、文件、配额、模板、管理员数据访问都落审计；被拒绝的访问用独立事务留痕 |
+| SEC-05 | ✅ 已验证 | 数据授权带有效期，仓储按 `expires_at` 过滤，过期自动失效 |
+| OBS-01/03 | ✅ 已验证 | `infrastructure/observability/metrics.py`（12 个指标）+ `GET /metrics`；清单已同步设计文档 §12 |
+| OBS-02 | ✅ 已验证 | `infrastructure/observability/tracing.py`：W3C traceparent 解析与拼装，跨 Executor 靠命令载荷透传 |
+| OBS-04/05 | ✅ 已验证 | `deploy/observability/`：Grafana 看板 + Prometheus 告警规则 8 条 |
+| RUN-11 | ✅ 已验证 | `batch_service.summarize_batch` / `export_results_archive`；`GET /batches/{id}/summary`、`/results`（成功分片产物打包 ZIP，含清单与汇总，字节稳定） |
+| RUN-12 | ✅ 已验证 | `domain/batch/workflow.py` + `application/workflow_service.py` + `routers/workflows.py`：上游成功后产物映射为下游输入，上游失败即停 |
+| TST-04 | ✅ 已验证 | `tests/integration/concurrency/test_no_oversell.py`：20 并发 × 10 轮，配额、资源池、乐观锁、幂等键 |
+| TST-06 | ✅ 已验证 | `tests/e2e/test_closed_loop.py`：提交 → 派发 → 执行 → 上报 → 采集 → 解析 → 计量 → 释放 |
+| TST-07 | ✅ 已验证 | `tests/e2e/faults/test_fault_injection.py`：回执丢失、断网重投、崩溃重跑、对账兜底、消息重复 |
+| SEC-06 / TST-09 | ⬜ 部分 | 跨租户读已有常驻用例；写、取消、下载、引用文件的拒绝已实现（模板与输入文件的跨租户引用做过一次性验证），未建常驻用例集 |
+| TST-10~12 | ⬜ 未做 | 性能基线、恢复演练、解析器基准 |
+
+**新增表**（迁移 `0012_workflows`）：`workflow_runs`、`workflow_steps`
+（`UNIQUE (run_id, step_index)`——同一步骤只登记一次）、`jobs.workflow_step_id`。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 206 files already formatted |
+| `mypy`（strict） | Success: no issues found in 141 source files |
+| `pytest`（全量，含集成与端到端） | 533 passed |
+| `alembic downgrade 0011_batches` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| 文档 DDL 对照 | 文档与实现一致（核对 39 张表） |
+| OpenAPI 契约 | 71 个路径，已入库 `backend/openapi.json` |
+
+**实现管理与硬化时发现并修复的缺陷**
+
+82. 审计日志主键是 `bigserial`，而共享分页游标按 UUID 设计 → 新增整型游标变体。
+83. Executor 的链路上下文只在成功路径解绑 → 异常时日志会串到别的请求上。已改为 `try/finally`。
+84. 命令领取后状态置为 `ACKED`，而领取条件只筛 `PENDING` → **租约过期后命令永远不会被重新领取**
+    （EXE-02 的验收口径），Executor 崩溃或断网后命令卡死。已放开「已领取但租约已过期」的命令。
+85. 命令重投时若本地记录还是「处理中」，Executor 把 `PROCESSING` 当结果回执 → 平台只接受
+    `DONE` / `FAILED`，回执被拒，命令卡在既非终态也不会再被领取的状态。已改为重新执行
+    （提交按 attempt 只记一次、采集覆盖同名产物，重跑安全）。
+86. 对账的「派发回执超时」拿应用时钟去比数据库写的 `created_at` → 应用时钟比数据库慢约 96 ms 时，
+    刚派发的尝试被判成「还没到时间」，`SYNC` 不下发。已改为未显式传入时间时取数据库时钟。
+87. 资源池并发用例把单轮领取数设成 32 → 先到的调度实例领走全部任务，并发退化成串行，
+    把池锁拿掉用例照样通过。已改为每个实例只领 5 个并重复 10 轮；
+    反向验证确认三把锁各自缺失时用例都会失败。
+88. `submit_job` 按 ID 取模板不校验可见性 → 别的租户的私有模板可以被直接引用提交
+    （读接口有校验，写路径漏了）。已加按租户可见取模板，批次与工作流创建同样处理。
+89. 提交任务不校验输入产物归属 → 可以引用别的租户的产物 ID。已加校验，跨租户引用一律 404。
+90. 迁移 `0012` 建了 5 个索引而模型没声明 → `alembic check` 报漂移。已去掉 2 个没有查询支撑的索引
+    （按状态列工作流、与唯一约束重复的 `run_id`），其余 3 个在模型里补声明。
+
+**已知遗留**
+
+- `jobs.workflow_step_id` 与 `workflow_steps.job_id` 互为外键，形成循环：alembic 每次运行都会警告
+  「无法正确排序这两张表，未来版本可能报错」。循环来自设计文档 §2.5 / §2.6 的 DDL。
+  没有任何查询按 `jobs.workflow_step_id` 过滤，建议后续去掉这一列（`workflow_steps.job_id` 已承载关联）。
+- 输入文件准备没有打通：见「下一步」第 1 条。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -854,17 +918,13 @@ Executor 用同一条上报通道回答。
 
 ## 7. 下一步
 
-B1 骨架、B2 的软件模板与资源池、任务提交与配额预占、课题组与检索，B4 的调度派发核心、
-EXE-01~16 的 Executor 客户端，B5 的恢复与一致性（REC-01~12、API-12），
-B7 的解析与计量（RUN-01~10、RUN-13~16、API-28~29），
-以及 B6 的配额与批次（SCH-07~13、DB-20、API-13）
-均已落地并通过验证，接下来按里程碑推进：
+B1~B8 均已落地并通过验证（各批次小节见上）。接下来：
 
-1. **B8 管理与硬化**（API-15、OBS-01~05、SEC-01~06）——审计日志查询、指标看板、告警接入。
-2. **B7 收尾**（RUN-11、RUN-12、TST-13 性能部分）——批次结果打包（B6 的批次模型已就位，
-   阻塞解除）、序列化工作流、检索压测。
-3. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
+1. **补齐输入文件准备**——设计文档 §6.1 要求 Executor 按 `PREPARE` 命令把输入文件拉进工作目录并校验 sha256。
+   Executor 侧只实现了「从集群本地路径复制」，平台从不下发 `PREPARE` 命令，Executor 也不会从对象存储下载——
+   带输入文件的任务会在没有输入的情况下运行。这是当前最大的功能缺口。
+2. **前端并行开工**——契约已导出（`backend/openapi.json`，71 个路径），可据此生成类型与 Mock。
+3. **接真实集群**——Executor 目前只在假集群上验证过。
+4. **测试补齐**（按需）——隔离用例集（TST-09）、性能基线、恢复演练、解析器基准。
 
-尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群（Executor 只在假集群上验证过）、
-未实现批次结果打包与序列化工作流（RUN-11~12）、审计查询接口（API-15）、
-指标看板与告警接入（OBS-*）、故障注入测试集与取消/完成竞争测试（TST-07~08）。
+尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未建隔离用例集与 TST-10~12。

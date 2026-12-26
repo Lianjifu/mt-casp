@@ -20,6 +20,7 @@ from mtcasp.domain.enums import ActorType, JobStatus
 from mtcasp.domain.errors import ConflictError, NotFoundError
 from mtcasp.domain.job.entities import Job
 from mtcasp.domain.job.state_machine import assert_transition, is_terminal
+from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
 from mtcasp.infrastructure.db.catalog_repositories import (
     ApplicationRepository,
     TemplateRepository,
@@ -56,6 +57,8 @@ class SubmitJobCommand:
     idempotency_key: str = ""
     #: 所属批次。普通提交为空。
     batch_id: uuid.UUID | None = None
+    #: 所属工作流步骤。普通提交为空。
+    workflow_step_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,9 +116,12 @@ def submit_job(
             {"idempotency_key": command.idempotency_key, "job_id": str(existing.id)},
         )
 
-    template = TemplateRepository(session).get(command.template_version_id)
+    template = TemplateRepository(session).get_visible(
+        tenant_id=tenant_id, template_version_id=command.template_version_id
+    )
     if template is None:
         raise NotFoundError("模板版本不存在")
+    _ensure_inputs_owned(session, tenant_id=tenant_id, inputs=command.inputs)
     app_version = ApplicationRepository(session).get_version(template.application_version_id)
     if app_version is None:
         raise NotFoundError("软件版本不存在")
@@ -140,6 +146,7 @@ def submit_job(
         tenant_id=tenant_id,
         project_id=command.project_id,
         batch_id=command.batch_id,
+        workflow_step_id=command.workflow_step_id,
         template_version_id=command.template_version_id,
         application_version_id=template.application_version_id,
         status=JobStatus.CREATED.value,
@@ -335,6 +342,25 @@ def retry_job(
         message="用户请求重试",
     )
     return updated
+
+
+def _ensure_inputs_owned(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    inputs: tuple[JobInput, ...],
+) -> None:
+    """输入文件必须是本租户的产物。
+
+    **跨租户引用一律当不存在**——按 ID 猜别人的产物 ID 不该得到任何反馈。
+    """
+    repo = ArtifactRepository(session)
+    for item in inputs:
+        if item.artifact_id is None:
+            continue
+        record = repo.get(item.artifact_id)
+        if record is None or record.tenant_id != tenant_id:
+            raise NotFoundError("输入文件不存在")
 
 
 def _issue_cancel_command(session: Session, *, job: Job) -> uuid.UUID | None:

@@ -83,6 +83,37 @@ class TenantRepository:
         model = self._session.execute(stmt).scalar_one_or_none()
         return _to_tenant(model) if model else None
 
+    def list_all(self) -> list[Tenant]:
+        """全部租户（管理后台用）。"""
+        stmt = select(TenantModel).order_by(TenantModel.slug)
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_tenant(model) for model in models]
+
+    def update(
+        self,
+        tenant_id: uuid.UUID,
+        *,
+        name: str | None = None,
+        status: str | None = None,
+        settings: dict[str, object] | None = None,
+    ) -> Tenant:
+        """改租户。
+
+        **标识不可改**——租户标识进了日志、指标与对象键，
+        改了会让历史记录对不上。
+        """
+        model = self._session.get(TenantModel, tenant_id)
+        if model is None:
+            raise NotFoundError("租户不存在")
+        if name is not None:
+            model.name = name
+        if status is not None:
+            model.status = status
+        if settings is not None:
+            model.settings = settings
+        self._session.flush()
+        return _to_tenant(model)
+
     def list_for_user(self, user_id: uuid.UUID) -> list[tuple[Tenant, TenantRole]]:
         """用户所属的租户及其角色。"""
         stmt = (
@@ -421,6 +452,20 @@ class RefreshTokenRepository:
             .values(revoked_at=datetime.now(UTC), replaced_by=replaced_by)
         )
         self._session.execute(stmt)
+
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> int:
+        """吊销该用户的全部会话，返回吊销条数。
+
+        **改密码或停用账号时调用**——
+        密码泄露之后，旧会话必须立刻失效。
+        """
+        result = self._session.execute(
+            update(RefreshTokenModel)
+            .where(RefreshTokenModel.user_id == user_id)
+            .where(RefreshTokenModel.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        )
+        return int(cast("CursorResult[Any]", result).rowcount or 0)
 
 
 def _to_tenant(model: TenantModel) -> Tenant:

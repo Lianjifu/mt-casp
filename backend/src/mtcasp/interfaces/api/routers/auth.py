@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from mtcasp.domain.tenant.rbac import resolve_capabilities
 from mtcasp.infrastructure.db.repositories import (
@@ -17,16 +17,18 @@ from mtcasp.infrastructure.db.repositories import (
     TenantRepository,
     UserRepository,
 )
-from mtcasp.infrastructure.security.password import verify_password
+from mtcasp.infrastructure.security.login_limiter import get_login_limiter
+from mtcasp.infrastructure.security.password import hash_password, verify_password
 from mtcasp.interfaces.api.deps import (
     CurrentUser,
     DbSession,
     TenantCtx,
     TokenServiceDep,
 )
-from mtcasp.interfaces.api.errors import UnauthorizedError
+from mtcasp.interfaces.api.errors import RateLimitedError, UnauthorizedError
 from mtcasp.interfaces.api.schemas import (
     AuthSession,
+    ChangePasswordRequest,
     CurrentUserResponse,
     LoginRequest,
     RefreshRequest,
@@ -36,6 +38,17 @@ from mtcasp.interfaces.api.schemas import (
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+
+def _limit_key(email: str, request: Request) -> str:
+    """限流键：账号 + 来源 IP。
+
+    **两个维度都要**——只按账号锁会被人拿别人的账号来锁，
+    只按 IP 锁则一个 NAT 出口后面的所有人一起被锁。
+    """
+    client = request.client
+    ip = client.host if client else "unknown"
+    return f"{email}|{ip}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,19 +112,40 @@ def _issue_session(
 
 
 @router.post("/login", response_model=AuthSession)
-def login(payload: LoginRequest, session: DbSession, tokens: TokenServiceDep) -> AuthSession:
-    """账号密码登录。失败一律返回 401，不区分"用户不存在"与"密码错误"。"""
+def login(
+    payload: LoginRequest,
+    session: DbSession,
+    tokens: TokenServiceDep,
+    request: Request,
+) -> AuthSession:
+    """账号密码登录。失败一律返回 401，不区分"用户不存在"与"密码错误"。
+
+    **暴力登录要被限流**（SEC-01）——按「账号 + 来源 IP」计数，
+    连续失败达阈值就锁一段时间。
+    """
+    email = payload.email.strip().lower()
+    limiter = get_login_limiter()
+    key = _limit_key(email, request)
+    if limiter.is_locked(key):
+        raise RateLimitedError(
+            "登录失败次数过多，请稍后再试",
+            {"retry_after_seconds": limiter.lockout_remaining(key)},
+        )
+
     users = UserRepository(session)
-    user = users.get_by_email(payload.email.strip().lower())
+    user = users.get_by_email(email)
     password_hash = users.get_password_hash(user.id) if user else None
     if (
         user is None
         or password_hash is None
         or not verify_password(payload.password, password_hash)
     ):
+        limiter.record_failure(key)
         raise UnauthorizedError("邮箱或密码不正确")
     if user.status != "ACTIVE":
+        limiter.record_failure(key)
         raise UnauthorizedError("用户已停用")
+    limiter.record_success(key)
     issued = _issue_session(
         session,
         tokens,
@@ -160,6 +194,27 @@ def logout(payload: RefreshRequest, session: DbSession, tokens: TokenServiceDep)
         return {"revoked": False}
     RefreshTokenRepository(session).revoke(claims.jti)
     return {"revoked": True}
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    session: DbSession,
+    user: CurrentUser,
+) -> dict[str, object]:
+    """改密码，并吊销该用户的全部会话。
+
+    **会话立即失效**——旧刷新令牌全部作废，
+    访问令牌最长再活 15 分钟（JWT 的有效期）。
+    """
+    users = UserRepository(session)
+    password_hash = users.get_password_hash(user.user_id)
+    if password_hash is None or not verify_password(payload.current_password, password_hash):
+        raise UnauthorizedError("当前密码不正确")
+    users.set_password_hash(user.user_id, hash_password(payload.new_password))
+    revoked = RefreshTokenRepository(session).revoke_all_for_user(user.user_id)
+    session.commit()
+    return {"changed": True, "sessions_revoked": revoked}
 
 
 @router.get("/me", response_model=CurrentUserResponse)

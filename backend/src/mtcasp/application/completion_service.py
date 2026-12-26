@@ -70,6 +70,7 @@ def apply_parse_outcome(
         )
         _release_reservation(session, job)
         _record_usage(session, job=job, attempt=finished)
+        _advance_workflow(session, job=job, succeeded=True)
         return CompletionOutcome(
             job_id=job.id,
             status=updated.status if updated else job.status,
@@ -129,6 +130,8 @@ def apply_parse_outcome(
     )
     _release_reservation(session, job)
     _record_usage(session, job=job, attempt=finished)
+    # 终态失败才停工作流——重试等待中的失败不算数
+    _advance_workflow(session, job=current, succeeded=False, message=message)
     return CompletionOutcome(
         job_id=job.id,
         status=JobStatus.FAILED,
@@ -234,6 +237,30 @@ def _record_usage(session: Session, *, job: Job, attempt: JobAttempt) -> None:
         attempt=attempt,
         no_charge_on_failure=template_no_charge_on_failure(session, job),
     )
+
+
+def _advance_workflow(
+    session: Session,
+    *,
+    job: Job,
+    succeeded: bool,
+    message: str = "",
+) -> None:
+    """任务落终态后推进工作流。
+
+    **推进失败不能连累任务落终态**——任务卡在 COLLECTING
+    就再也等不到第二次机会了。工作流推进失败只停掉工作流本身。
+
+    用保存点隔开——保存点之外的事务出错会让整个事务作废，
+    任务的状态就再也写不进去了。
+    """
+    from mtcasp.application.workflow_service import advance_workflow
+
+    try:
+        with session.begin_nested():
+            advance_workflow(session, job_id=job.id, succeeded=succeeded, message=message)
+    except Exception:
+        logger.exception("workflow_advance_failed", job_id=str(job.id))
 
 
 def _failure_category(outcome: ProcessOutcome) -> FailureCategory:

@@ -147,6 +147,28 @@ class BatchStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class WorkflowRunStatus(StrEnum):
+    """工作流状态。"""
+
+    RUNNING = "RUNNING"
+    DONE = "DONE"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class WorkflowStepStatus(StrEnum):
+    """工作流步骤状态。
+
+    **步骤状态是任务状态的投影**——真正的判定看任务。
+    """
+
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    SKIPPED = "SKIPPED"
+
+
 class OutboxStatus(StrEnum):
     """事务性发件箱状态。"""
 

@@ -68,6 +68,9 @@ def collect_project_snapshot(
     total_bytes, count = ArtifactRepository(session).storage_summary(
         tenant_id=tenant_id, project_id=project_id, exclude_expired_before=now
     )
+    _record_usage_ratio(
+        session, tenant_id=tenant_id, project_id=project_id, total_bytes=total_bytes
+    )
     snapshot = StorageUsageSnapshotRepository(session).upsert(
         tenant_id=tenant_id,
         project_id=project_id,
@@ -85,6 +88,23 @@ def collect_project_snapshot(
         peak_bytes=snapshot.peak_bytes,
         artifact_count=snapshot.artifact_count,
     )
+
+
+def _record_usage_ratio(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    total_bytes: int,
+) -> None:
+    """记录存储占用比例（OBS-03）——看板上的"存储"面板读它。"""
+    from mtcasp.infrastructure.db.job_repositories import QuotaRepository
+    from mtcasp.infrastructure.observability.metrics import STORAGE_USAGE_RATIO
+
+    quota = QuotaRepository(session).get(tenant_id=tenant_id)
+    limit_mb = quota.max_storage_mb if quota else 0
+    ratio = (total_bytes / BYTES_PER_GB) / limit_mb if limit_mb else 0.0
+    STORAGE_USAGE_RATIO.labels(tenant=str(tenant_id), project=str(project_id)).set(ratio)
 
 
 def collect_tenant_snapshots(

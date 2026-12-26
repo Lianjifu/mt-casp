@@ -24,6 +24,7 @@ from mtcasp.infrastructure.db.models import (
     SubmitReceipt as SubmitReceiptModel,
 )
 from mtcasp.infrastructure.db.repositories import flush_or_duplicate
+from mtcasp.infrastructure.observability.metrics import COMMAND_LATENCY
 
 
 class ClusterSnapshotRepository:
@@ -137,20 +138,27 @@ class ExecutorCommandRepository:
     ) -> list[ExecutorCommand]:
         """领取待执行命令并加租约。
 
-        已被别的 Executor 领走但租约未过期的命令不再下发——
-        租约过期的命令可被重新领取（Executor 崩溃后能自愈）。
+        两类命令可领：还没人领的（``PENDING``），
+        以及**被领走过但租约已过期**的（``ACKED``）——
+        Executor 崩溃或回执丢失后靠后者自愈。
+        租约未过期的不会重复下发。
         """
         current = now or datetime.now(UTC)
         lease_until = current + timedelta(seconds=lease_seconds)
         stmt: Select[Any] = (
             select(ExecutorCommandModel)
             .where(ExecutorCommandModel.cluster_id == cluster_id)
-            .where(ExecutorCommandModel.status == "PENDING")
-            .where(ExecutorCommandModel.available_at <= current)
             .where(
-                (ExecutorCommandModel.lease_until.is_(None))
-                | (ExecutorCommandModel.lease_until <= current)
+                (ExecutorCommandModel.status == "PENDING")
+                | (
+                    (ExecutorCommandModel.status == "ACKED")
+                    & (
+                        ExecutorCommandModel.lease_until.is_(None)
+                        | (ExecutorCommandModel.lease_until <= current)
+                    )
+                )
             )
+            .where(ExecutorCommandModel.available_at <= current)
             .order_by(ExecutorCommandModel.created_at)
             .with_for_update(skip_locked=True)
             .limit(limit)
@@ -192,6 +200,9 @@ class ExecutorCommandRepository:
         model.result = result or {}
         model.lease_until = None
         self._session.flush()
+        # 指令时延（OBS-03）——从下发到回执花了多久
+        latency = (datetime.now(UTC) - model.created_at).total_seconds()
+        COMMAND_LATENCY.labels(type=model.command_type).observe(max(0.0, latency))
         return _to_command(model)
 
     def retry(self, command_id: uuid.UUID, *, available_at: datetime) -> None:

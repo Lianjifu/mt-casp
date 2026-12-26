@@ -38,6 +38,7 @@ from mtcasp.infrastructure.db.models import (
     TenantQuota as TenantQuotaModel,
 )
 from mtcasp.infrastructure.db.repositories import flush_or_duplicate
+from mtcasp.infrastructure.observability.metrics import JOB_STATUS_TOTAL
 
 #: 占用中的预占状态
 ACTIVE_RESERVATION_STATUSES = ("HELD", "ACTIVE")
@@ -296,6 +297,8 @@ class JobRepository:
         if cast("CursorResult[Any]", result).rowcount == 0:
             raise ConcurrentModificationError("任务已被他人修改，请重试")
         self._session.flush()
+        # 状态流转计数（OBS-03）——状态 label 的取值是固定的枚举，不会高基数
+        JOB_STATUS_TOTAL.labels(status=status.value).inc()
         job = self.get(tenant_id, job_id)
         if job is None:
             raise NotFoundError("任务不存在")
@@ -680,6 +683,7 @@ def _to_job(model: JobModel) -> Job:
         template_version_id=model.template_version_id,
         application_version_id=model.application_version_id,
         batch_id=model.batch_id,
+        workflow_step_id=model.workflow_step_id,
         status=JobStatus(model.status),
         priority=model.priority,
         parameters=dict(model.parameters or {}),

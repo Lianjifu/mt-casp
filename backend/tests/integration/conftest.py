@@ -24,6 +24,8 @@ _OWN_TABLES = (
     "artifacts",
     "batch_jobs",
     "batches",
+    "workflow_steps",
+    "workflow_runs",
     "result_summaries",
     "audit_logs",
     "usage_records",
@@ -119,7 +121,7 @@ def clean_db(engine: object) -> Iterator[None]:
                 "attempt_status_reports, consumed_events, groups, group_members, "
                 "project_group_access, usage_records, storage_usage_snapshots, "
                 "price_items, price_books, outbox_events, result_summaries, "
-                "audit_logs, batches, batch_jobs CASCADE"
+                "audit_logs, batches, batch_jobs, workflow_steps, workflow_runs CASCADE"
             )
         )
 

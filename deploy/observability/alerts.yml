@@ -1,0 +1,96 @@
+groups:
+  # 告警规则（OBS-05）。
+  #
+  # **指标来自平台自身的 /metrics**，不依赖外部采集器——
+  # Prometheus 抓 `http://<api>:8000/metrics` 即可。
+  #
+  # 阈值都写成可改的常量：不同集群规模下合理的阈值差很多，
+  # 规则里的数字是起点，不是真理。
+  - name: mtcasp-cluster
+    rules:
+      - alert: MtcaspClusterOffline
+        expr: mtcasp_cluster_heartbeat_age_seconds > 180
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "集群心跳超时"
+          description: "集群 {{ $labels.cluster }} 已 {{ $value }} 秒没有心跳，平台会暂停向它派发。"
+
+  - name: mtcasp-scheduler
+    rules:
+      - alert: MtcaspQueueBacklog
+        expr: mtcasp_scheduler_queue_depth > 200
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "调度积压"
+          description: "排队中的任务有 {{ $value }} 个，超过 10 分钟没有消化。"
+
+      - alert: MtcaspDispatchFailureRate
+        expr: |
+          sum(rate(mtcasp_scheduler_dispatch_total{result!="dispatched"}[10m]))
+          / clamp_min(sum(rate(mtcasp_scheduler_dispatch_total[10m])), 0.001) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "派发失败率升高"
+          description: "最近 10 分钟有 {{ $value | humanizePercentage }} 的派发被拒。"
+
+      - alert: MtcaspWaitTimeTooLong
+        expr: histogram_quantile(0.95, sum(rate(mtcasp_scheduler_wait_seconds_bucket[30m])) by (le)) > 1800
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "排队时间过长"
+          description: "任务排队的 P95 已超过 30 分钟。"
+
+  - name: mtcasp-cluster-resources
+    rules:
+      - alert: MtcaspStorageInsufficient
+        expr: mtcasp_storage_usage_ratio > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "存储配额接近上限"
+          description: "存储占用已达配额的 {{ $value | humanizePercentage }}。"
+
+  - name: mtcasp-jobs
+    rules:
+      - alert: MtcaspJobFailureRate
+        expr: |
+          sum(rate(mtcasp_job_status_total{status="FAILED"}[30m]))
+          / clamp_min(sum(rate(mtcasp_job_status_total[30m])), 0.001) > 0.2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "任务失败率升高"
+          description: "最近 30 分钟有 {{ $value | humanizePercentage }} 的任务失败。"
+
+  - name: mtcasp-archive
+    rules:
+      - alert: MtcaspArchiveFailure
+        expr: |
+          sum(rate(mtcasp_artifact_archive_total{result!="ok"}[30m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "产物归档异常"
+          description: "最近 30 分钟有 {{ $value }} 个产物归档校验没通过（通常是校验和对不上）。"
+
+  - name: mtcasp-usage
+    rules:
+      - alert: MtcaspMeteringDeviation
+        expr: mtcasp_usage_metering_deviation_ratio > 0.02
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "计量与调度器记账偏差超阈值"
+          description: "平台计量与 sacct 记账差了 {{ $value | humanizePercentage }}，超过 2% 阈值。"

@@ -571,6 +571,8 @@ CREATE TABLE workflow_runs (
   definition    jsonb NOT NULL,       -- 有序步骤 + 依赖
   definition_version integer NOT NULL DEFAULT 1,
   status        text NOT NULL,
+  name          text,
+  created_by    uuid REFERENCES users(id),
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 
@@ -582,6 +584,8 @@ CREATE TABLE workflow_steps (
   depends_on    integer[],            -- 前置 step_index 数组（MVP 为链式）
   job_id        uuid REFERENCES jobs(id),
   status        text NOT NULL,
+  error_message text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (run_id, step_index)
 );
 ```
@@ -1577,23 +1581,35 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 
 ## 12. 可观测性
 
-**指标（Prometheus）**
+**指标（Prometheus）**——统一 `mtcasp_` 前缀，定义在 `infrastructure/observability/metrics.py`，由 `GET /metrics` 暴露。
 
-| 指标 | 类型 | 用途 |
-| --- | --- | --- |
-| `api_request_duration_seconds{method,path,status}` | Histogram | API 延迟 |
-| `scheduler_queue_depth{status}` | Gauge | 队列积压 |
-| `scheduler_dispatch_total{result,cluster}` | Counter | 派发成功率 |
-| `scheduler_wait_seconds` | Histogram | 排队时间分布 |
-| `cluster_heartbeat_age_seconds{cluster}` | Gauge | 集群健康 |
-| `job_status_total{status}` | Counter | 任务状态流转 |
-| `artifact_archive_total{result}` | Counter | 归档成功率 |
-| `usage_metering_deviation_ratio` | Gauge | 计量一致性 |
-| `executor_command_latency_seconds{type}` | Histogram | Executor 指令时延 |
+| 指标 | 类型 | 标签 | 用途 |
+| --- | --- | --- | --- |
+| `mtcasp_api_request_duration_seconds` | Histogram | `method, path, status` | API 延迟（`path` 用路由模板而非真实路径，避免高基数） |
+| `mtcasp_scheduler_queue_depth` | Gauge | — | 排队中的任务数 |
+| `mtcasp_scheduler_dispatch_total` | Counter | `result` | 派发结果 |
+| `mtcasp_scheduler_wait_seconds` | Histogram | — | 任务从排队到被派发的等待时长 |
+| `mtcasp_scheduler_tick_seconds` | Histogram | — | 单轮调度耗时 |
+| `mtcasp_job_status_total` | Counter | `status` | 任务状态流转 |
+| `mtcasp_cluster_heartbeat_age_seconds` | Gauge | `cluster` | 集群健康 |
+| `mtcasp_artifact_archive_total` | Counter | `result` | 归档结果（校验和不符单独计） |
+| `mtcasp_usage_metering_deviation_ratio` | Gauge | — | 计量一致性 |
+| `mtcasp_executor_command_latency_seconds` | Histogram | `type` | Executor 指令从下发到回执的时延 |
+| `mtcasp_storage_usage_ratio` | Gauge | `tenant, project` | 存储占用占配额的比例 |
+| `mtcasp_batch_shards_total` | Counter | `result` | 批次分片生成结果 |
 
-**追踪**：OpenTelemetry，贯穿 `request_id → job_id → attempt_id → dispatch_id → slurm_job_id → artifact_id`。跨 Executor 边界通过 W3C traceparent 透传。
+**看板与告警**：`deploy/observability/dashboards/mtcasp-overview.json`
+（Grafana 看板：API / 调度 / 集群 / 归档与计量四组面板）、
+`deploy/observability/alerts.yml`（Prometheus 告警规则 8 条）。
 
-**日志**：结构化 JSON，含 `request_id/job_id/attempt_id/tenant_id`。禁止打印参数明文中的敏感字段与密码。
+**追踪**：W3C Trace Context。请求进来时取 `traceparent` 头（没有就新开一条），
+trace id 绑进结构化日志上下文，响应头回传；平台把 `traceparent` 放进 Executor 命令载荷，
+Executor 执行命令与回传状态时带上——链路因此从
+`request → job → attempt → dispatch → slurm → artifact` 串得起来。
+当前不依赖 OpenTelemetry SDK（自行解析与拼装，格式与 OpenTelemetry 一致）；
+接入 SDK 后只需把 span 换成真正的 span，传递路径不用动。
+
+**日志**：结构化 JSON，含 `request_id/job_id/attempt_id/tenant_id/trace_id`。禁止打印参数明文中的敏感字段与密码。
 
 **告警**：集群离线、调度积压 > N 分钟、派发失败率突增、对象存储不足、失败率突增、归档失败率、计量偏差超阈值。
 

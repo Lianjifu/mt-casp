@@ -188,6 +188,21 @@ class TemplateRepository:
         model = self._session.get(TemplateVersionModel, template_version_id)
         return _to_template_version(model) if model else None
 
+    def get_visible(
+        self, *, tenant_id: uuid.UUID, template_version_id: uuid.UUID
+    ) -> TemplateVersion | None:
+        """按 ID 取模板，只返回本租户可见的（公共 + 本租户私有）。
+
+        **别的租户的私有模板当不存在**——创建任务时按 ID 引用模板，
+        猜中别人的模板 ID 不该得到任何反馈。
+        """
+        template = self.get(template_version_id)
+        if template is None:
+            return None
+        if template.tenant_id is not None and template.tenant_id != tenant_id:
+            return None
+        return template
+
     def find_by_name(
         self, *, application_version_id: uuid.UUID, name: str
     ) -> TemplateVersion | None:

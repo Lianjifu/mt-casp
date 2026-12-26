@@ -414,3 +414,38 @@ def test_recover_keeps_unresolvable_receipt_unconfirmed(
     record = store.get_submit(attempt_id)
     assert record is not None
     assert record.confirmed is False
+
+
+def test_interrupted_command_is_executed_again(
+    executor: CommandExecutor,
+    cluster: FakeSlurmCluster,
+    platform: RecordingPlatform,
+    store: LocalStore,
+) -> None:
+    """执行到一半断了（本地还是处理中）——重投时重新执行，而不是回执一个"处理中"。
+
+    平台只接受 DONE / FAILED 两种回执，把"处理中"回执上去会被拒。
+    """
+    command_id = uuid.uuid4()
+    payload = _payload()
+    original = cluster.submit
+
+    def broken_submit(request: Any) -> Any:
+        raise OSError("ssh 断开")
+
+    cluster.submit = broken_submit  # type: ignore[method-assign]
+    try:
+        with pytest.raises(OSError):
+            executor.execute(command_id, "SUBMIT", payload)
+    finally:
+        cluster.submit = original  # type: ignore[method-assign]
+
+    assert platform.acks == []
+    record = store.get_command(command_id)
+    assert record is not None
+    assert record["status"] == "PROCESSING"
+
+    executor.execute(command_id, "SUBMIT", payload)
+
+    assert len(cluster.jobs) == 1
+    assert platform.acks[0][1] == "DONE"

@@ -30,6 +30,7 @@ from mtcasp.domain.resource.usage import UsageSource, UsageStatus
 from mtcasp.infrastructure.db.usage_repositories import UsageRecordRepository
 from mtcasp.infrastructure.observability.alerts import AlertSink, Severity
 from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.infrastructure.observability.metrics import USAGE_DEVIATION_RATIO
 
 logger = get_logger(__name__)
 
@@ -300,6 +301,8 @@ def check_sacct_consistency(
 
     denominator = max(abs(sacct_core_hours), 1e-9)
     difference = abs(platform_core_hours - sacct_core_hours) / denominator
+    # 计量偏差（OBS-03）——看板上的"计量一致性"面板读它
+    USAGE_DEVIATION_RATIO.set(difference)
     check = ConsistencyCheck(
         platform_core_hours=platform_core_hours,
         sacct_core_hours=sacct_core_hours,

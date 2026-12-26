@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from mtcasp.infrastructure.observability.tracing import current_traceparent
+
 
 class PlatformError(Exception):
     """平台调用失败。"""
@@ -56,10 +58,15 @@ class PlatformClient:
 
     def _headers(self) -> dict[str, str]:
         """认证头。**每个请求都带**——不依赖客户端级别的默认头。"""
-        return {
+        headers = {
             "Authorization": f"Bearer {self._token}",
             "X-Cluster-Id": self._cluster_id,
         }
+        # 链路上下文（OBS-02）——平台与集群跨进程，靠这个头把链路接上
+        traceparent = current_traceparent()
+        if traceparent:
+            headers["traceparent"] = traceparent
+        return headers
 
     def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """发请求并把传输错误翻译成 ``PlatformError``。"""

@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 
 from mtcasp.application.access_service import ensure_capability
+from mtcasp.application.audit_service import AuditAction, record_audit
 from mtcasp.application.job_service import (
     JobInput,
     SubmitJobCommand,
@@ -100,6 +101,15 @@ def submit(
         submitter_id=ctx.user_id,
         command=command,
     )
+    record_audit(
+        session,
+        action=AuditAction.JOB_SUBMIT,
+        resource_type="job",
+        tenant_id=ctx.tenant_id,
+        actor_user_id=ctx.user_id,
+        resource_id=str(result.job.id),
+        detail={"project_id": str(payload.project_id), "replayed": result.replayed},
+    )
     return JobSubmitResponse(
         id=result.job.id,
         status=result.job.status,
@@ -187,6 +197,14 @@ def cancel(
         job_id=job_id,
         actor_id=ctx.user_id,
     )
+    record_audit(
+        session,
+        action=AuditAction.JOB_CANCEL,
+        resource_type="job",
+        tenant_id=ctx.tenant_id,
+        actor_user_id=ctx.user_id,
+        resource_id=str(job.id),
+    )
     return JobResponse.from_domain(job)
 
 
@@ -207,5 +225,13 @@ def retry(
         tenant_id=ctx.tenant_id,
         job_id=job_id,
         actor_id=ctx.user_id,
+    )
+    record_audit(
+        session,
+        action=AuditAction.JOB_RETRY,
+        resource_type="job",
+        tenant_id=ctx.tenant_id,
+        actor_user_id=ctx.user_id,
+        resource_id=str(job.id),
     )
     return JobResponse.from_domain(job)
