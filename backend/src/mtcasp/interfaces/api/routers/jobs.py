@@ -24,6 +24,7 @@ from mtcasp.domain.enums import JobStatus, TenantRole
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.job_repositories import JobEventRepository, JobRepository
 from mtcasp.infrastructure.db.repositories import ProjectRepository
+from mtcasp.infrastructure.db.result_repositories import ResultSummaryRepository
 from mtcasp.interfaces.api.deps import (
     DbSession,
     TenantCtx,
@@ -35,6 +36,7 @@ from mtcasp.interfaces.api.pagination import Page, decode_cursor, normalize_limi
 from mtcasp.interfaces.api.schemas import (
     JobEventResponse,
     JobResponse,
+    JobResultSummaryResponse,
     JobSubmitRequest,
     JobSubmitResponse,
 )
@@ -178,6 +180,38 @@ def get_job_events(
         raise NotFoundError("任务不存在")
     events = JobEventRepository(session).list(ctx.tenant_id, job_id)
     return [JobEventResponse.from_domain(event) for event in events]
+
+
+@router.get("/{job_id}/results", response_model=list[JobResultSummaryResponse])
+def get_job_results(
+    job_id: uuid.UUID,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_job_capability(Capability.JOB_READ))],
+) -> list[JobResultSummaryResponse]:
+    """解析结果摘要。
+
+    任务详情的结果卡靠它——用户看的是解析器抽出的指标与有效性判定，
+    而不是产物文件名。**没有结果就返回空列表**，不是 404：
+    任务存在但还没解析出结果是正常状态。
+    """
+    jobs = JobRepository(session)
+    if jobs.get(ctx.tenant_id, job_id) is None:
+        raise NotFoundError("任务不存在")
+    rows = ResultSummaryRepository(session).list_for_job(job_id)
+    return [
+        JobResultSummaryResponse(
+            id=str(row.id),
+            attempt_id=str(row.attempt_id),
+            parser_key=row.parser_key,
+            parser_version=row.parser_version,
+            computation_status=row.computation_status,
+            metrics=dict(row.metrics or {}),
+            validation=dict(row.validation or {}),
+            artifact_id=str(row.artifact_id) if row.artifact_id else None,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
 
 
 @router.post("/{job_id}/cancel", response_model=JobResponse)

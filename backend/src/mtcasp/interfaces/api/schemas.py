@@ -48,6 +48,29 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=12, max_length=128)
 
 
+class ClusterPoolSummary(BaseModel):
+    """集群下的资源池摘要。"""
+
+    id: str
+    slug: str
+    partition: str
+    pool_type: str
+
+
+class ClusterSummaryResponse(BaseModel):
+    """集群摘要（管理后台用）。
+
+    **心跳时间用字符串**——前端只展示与排序，不做时区换算。
+    """
+
+    id: str
+    slug: str
+    name: str
+    status: str
+    last_heartbeat_at: str | None = None
+    pools: list[ClusterPoolSummary] = Field(default_factory=list)
+
+
 class TenantSummary(BaseModel):
     """租户摘要。"""
 
@@ -610,6 +633,27 @@ class JobSubmitResponse(BaseModel):
     #: 命中幂等键时为 True——返回的是此前已创建的任务
     idempotent_replay: bool = False
     job: JobResponse
+
+
+class JobResultSummaryResponse(BaseModel):
+    """解析结果摘要。
+
+    **这是任务详情"结果卡"的数据源**——用户在这里看到的关键指标、
+    单位与有效性判定，都来自解析器与规则引擎，而不是文件名。
+    """
+
+    id: str
+    attempt_id: str
+    parser_key: str
+    parser_version: str
+    #: CONVERGED | NOT_CONVERGED | INVALID | UNKNOWN
+    computation_status: str
+    #: {"energy_per_atom": {"value": -3.21, "unit": "eV"}, ...}
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    #: 规则、阈值与通过与否
+    validation: dict[str, Any] = Field(default_factory=dict)
+    artifact_id: str | None = None
+    created_at: datetime | None = None
 
 
 class JobEventResponse(BaseModel):

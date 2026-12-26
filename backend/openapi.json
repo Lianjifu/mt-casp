@@ -2857,6 +2857,86 @@
         }
       }
     },
+    "/api/v1/jobs/{job_id}/results": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Get Job Results",
+        "description": "解析结果摘要。\n\n任务详情的结果卡靠它——用户看的是解析器抽出的指标与有效性判定，\n而不是产物文件名。**没有结果就返回空列表**，不是 404：\n任务存在但还没解析出结果是正常状态。",
+        "operationId": "get_job_results_api_v1_jobs__job_id__results_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobResultSummaryResponse"
+                  },
+                  "title": "Response Get Job Results Api V1 Jobs  Job Id  Results Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{job_id}/cancel": {
       "post": {
         "tags": [
@@ -4811,8 +4891,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/ClusterSummaryResponse"
                   },
                   "title": "Response List Clusters Api V1 Admin Clusters Get"
                 }
@@ -7886,6 +7965,82 @@
         "title": "ClusterCreate",
         "description": "创建集群。"
       },
+      "ClusterPoolSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "partition": {
+            "type": "string",
+            "title": "Partition"
+          },
+          "pool_type": {
+            "type": "string",
+            "title": "Pool Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "partition",
+          "pool_type"
+        ],
+        "title": "ClusterPoolSummary",
+        "description": "集群下的资源池摘要。"
+      },
+      "ClusterSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat At"
+          },
+          "pools": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterPoolSummary"
+            },
+            "type": "array",
+            "title": "Pools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status"
+        ],
+        "title": "ClusterSummaryResponse",
+        "description": "集群摘要（管理后台用）。\n\n**心跳时间用字符串**——前端只展示与排序，不做时区换算。"
+      },
       "CostEstimateResponse": {
         "properties": {
           "total": {
@@ -9082,6 +9237,73 @@
         ],
         "title": "JobResponse",
         "description": "任务响应。"
+      },
+      "JobResultSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "attempt_id": {
+            "type": "string",
+            "title": "Attempt Id"
+          },
+          "parser_key": {
+            "type": "string",
+            "title": "Parser Key"
+          },
+          "parser_version": {
+            "type": "string",
+            "title": "Parser Version"
+          },
+          "computation_status": {
+            "type": "string",
+            "title": "Computation Status"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metrics"
+          },
+          "validation": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Validation"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "attempt_id",
+          "parser_key",
+          "parser_version",
+          "computation_status"
+        ],
+        "title": "JobResultSummaryResponse",
+        "description": "解析结果摘要。\n\n**这是任务详情\"结果卡\"的数据源**——用户在这里看到的关键指标、\n单位与有效性判定，都来自解析器与规则引擎，而不是文件名。"
       },
       "JobStatus": {
         "type": "string",

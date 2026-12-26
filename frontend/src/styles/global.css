@@ -1,0 +1,46 @@
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+/* 数字列右对齐并用等宽数字——纵向扫读时列才对得齐 */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 活跃状态标签的脉冲动画 */
+@keyframes mtcasp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* 日志视图的等宽排版 */
+.log-viewer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-viewer mark {
+  background: #ffe58f;
+  color: inherit;
+}

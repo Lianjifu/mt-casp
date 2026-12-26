@@ -1,0 +1,298 @@
+/**
+ * 用量统计。
+ *
+ * **用量与成本在同一时间窗下展示**——两个页面数字对不上是常见投诉，
+ * 这里把口径固定在同一处。
+ */
+
+import { DownloadOutlined } from '@ant-design/icons'
+import { App, Button, Card, Col, DatePicker, Row, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
+import dayjs, { type Dayjs } from 'dayjs'
+import { useMemo, useState } from 'react'
+
+import type { UsageGroupResponse, UsageRecordResponse } from '@/api/common'
+import { exportUsage, useUsage, useUsageCost, useUsageRecords } from '@/api/usage'
+import { useProjects } from '@/api/projects'
+import { BarChart, LineChart, PieChart, baseOption } from '@/components/charts/UsageChart'
+import { PageHeader } from '@/components/common/PageHeader'
+
+type RangeKey = 'today' | 'week' | 'month' | 'custom'
+
+function rangeOf(key: RangeKey, custom?: [Dayjs | null, Dayjs | null]): { from?: string; to?: string } {
+  const now = dayjs()
+  switch (key) {
+    case 'today':
+      return { from: now.startOf('day').toISOString(), to: now.endOf('day').toISOString() }
+    case 'week':
+      return { from: now.subtract(7, 'day').toISOString(), to: now.toISOString() }
+    case 'month':
+      return { from: now.subtract(30, 'day').toISOString(), to: now.toISOString() }
+    case 'custom':
+      return {
+        from: custom?.[0]?.toISOString(),
+        to: custom?.[1]?.toISOString(),
+      }
+    default:
+      return {}
+  }
+}
+
+export function UsagePage() {
+  const { message } = App.useApp()
+  const [rangeKey, setRangeKey] = useState<RangeKey>('month')
+  const [custom, setCustom] = useState<[Dayjs | null, Dayjs | null] | undefined>()
+  const [projectId, setProjectId] = useState<string | undefined>()
+  const [groupBy, setGroupBy] = useState<'PROJECT' | 'JOB' | 'MONTH'>('PROJECT')
+
+  const projects = useProjects()
+  const timeWindow = rangeOf(rangeKey, custom)
+  const usage = useUsage({ project_id: projectId, from: timeWindow.from, to: timeWindow.to, group_by: groupBy })
+  const records = useUsageRecords({ project_id: projectId, from: timeWindow.from, to: timeWindow.to, limit: 100 })
+  const cost = useUsageCost({ project_id: projectId })
+
+  const groups = useMemo(() => usage.data ?? [], [usage.data])
+
+  const totals = useMemo(
+    () =>
+      groups.reduce(
+        (acc, item) => ({
+          coreHours: acc.coreHours + item.core_hours,
+          gpuHours: acc.gpuHours + item.gpu_hours,
+          memGbHours: acc.memGbHours + item.mem_gb_hours,
+          storageGbDays: acc.storageGbDays + item.storage_gb_days,
+          records: acc.records + item.records,
+        }),
+        { coreHours: 0, gpuHours: 0, memGbHours: 0, storageGbDays: 0, records: 0 },
+      ),
+    [groups],
+  )
+
+  const top10 = useMemo(
+    () =>
+      [...groups]
+        .sort((a, b) => b.core_hours - a.core_hours)
+        .slice(0, 10)
+        .map((item) => ({ name: item.dimension_value, value: item.core_hours })),
+    [groups],
+  )
+
+  async function handleExport() {
+    try {
+      const blob = await exportUsage({
+        project_id: projectId,
+        from: timeWindow.from,
+        to: timeWindow.to,
+      })
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank', 'noopener')
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出失败')
+    }
+  }
+
+  const recordColumns: ColumnsType<UsageRecordResponse> = [
+    { title: '任务', dataIndex: 'job_id', key: 'job_id', render: (value: string | null) => value?.slice(0, 8) ?? '—' },
+    { title: '来源', dataIndex: 'source', key: 'source', width: 130 },
+    {
+      title: '核时',
+      dataIndex: 'core_hours',
+      key: 'core_hours',
+      width: 110,
+      align: 'right',
+      render: (value: number) => <span className="tabular">{value.toFixed(2)}</span>,
+    },
+    {
+      title: '卡时',
+      dataIndex: 'gpu_hours',
+      key: 'gpu_hours',
+      width: 110,
+      align: 'right',
+      render: (value: number) => <span className="tabular">{value.toFixed(2)}</span>,
+    },
+    {
+      title: '内存 GB·h',
+      dataIndex: 'mem_gb_hours',
+      key: 'mem_gb_hours',
+      width: 120,
+      align: 'right',
+      render: (value: number) => <span className="tabular">{value.toFixed(2)}</span>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (value: string) => (
+        <Tag color={value === 'VOID' ? 'default' : 'blue'}>{value}</Tag>
+      ),
+    },
+    {
+      title: '记录时间',
+      dataIndex: 'recorded_at',
+      key: 'recorded_at',
+      width: 180,
+      render: (value: string | null) =>
+        value ? new Date(value).toLocaleString('zh-CN') : '—',
+    },
+  ]
+
+  return (
+    <>
+      <PageHeader
+        title="用量统计"
+        description="核时、卡时、内存与存储的口径都来自调度器记账；成本按生效单价换算。"
+        extra={
+          <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
+            导出明细
+          </Button>
+        }
+      />
+      <Card size="small" style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Segmented
+            value={rangeKey}
+            onChange={(value) => setRangeKey(value as RangeKey)}
+            options={[
+              { label: '今日', value: 'today' },
+              { label: '近 7 天', value: 'week' },
+              { label: '近 30 天', value: 'month' },
+              { label: '自定义', value: 'custom' },
+            ]}
+          />
+          {rangeKey === 'custom' ? (
+            <DatePicker.RangePicker
+              onChange={(value) => setCustom(value as [Dayjs | null, Dayjs | null] | undefined)}
+            />
+          ) : null}
+          <Select
+            allowClear
+            placeholder="全部项目"
+            style={{ minWidth: 200 }}
+            value={projectId}
+            onChange={setProjectId}
+            options={(projects.data?.items ?? []).map((project) => ({
+              value: project.id,
+              label: project.name,
+            }))}
+          />
+          <Select
+            value={groupBy}
+            style={{ width: 140 }}
+            onChange={setGroupBy}
+            options={[
+              { value: 'PROJECT', label: '按项目' },
+              { value: 'JOB', label: '按任务' },
+              { value: 'MONTH', label: '按月份' },
+            ]}
+          />
+        </Space>
+      </Card>
+
+      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic title="核时" value={totals.coreHours} precision={2} suffix="h" />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic title="卡时" value={totals.gpuHours} precision={2} suffix="h" />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic title="内存 GB·h" value={totals.memGbHours} precision={2} />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic title="存储 GB·天" value={totals.storageGbDays} precision={2} />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic title="计量条数" value={totals.records} />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card size="small">
+            <Statistic
+              title="成本估算"
+              value={cost.data?.total ?? 0}
+              precision={2}
+              suffix={cost.data?.currency ?? 'CNY'}
+            />
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+        <Col span={12}>
+          <Card size="small" title="用量分布">
+            <PieChart
+              option={{
+                ...baseOption,
+                tooltip: { trigger: 'item' },
+                series: [
+                  {
+                    type: 'pie',
+                    radius: ['40%', '68%'],
+                    data: top10.map((item) => ({ name: item.name, value: item.value })),
+                  },
+                ],
+              }}
+            />
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card size="small" title="核时 Top 10">
+            <BarChart
+              option={{
+                ...baseOption,
+                xAxis: { type: 'value' },
+                yAxis: { type: 'category', data: top10.map((item) => item.name).reverse() },
+                series: [
+                  {
+                    type: 'bar',
+                    data: top10.map((item) => item.value).reverse(),
+                    itemStyle: { color: '#1668dc' },
+                  },
+                ],
+              }}
+            />
+          </Card>
+        </Col>
+      </Row>
+
+      <Card size="small" title="趋势" style={{ marginBottom: 16 }}>
+        <LineChart
+          option={{
+            ...baseOption,
+            xAxis: { type: 'category', data: groups.map((item: UsageGroupResponse) => item.dimension_value) },
+            yAxis: { type: 'value' },
+            series: [
+              { name: '核时', type: 'line', smooth: true, data: groups.map((item) => item.core_hours) },
+              { name: '卡时', type: 'line', smooth: true, data: groups.map((item) => item.gpu_hours) },
+            ],
+          }}
+        />
+      </Card>
+
+      <Card size="small" title="用量明细">
+        <Table
+          size="small"
+          rowKey="id"
+          loading={records.isLoading}
+          columns={recordColumns}
+          dataSource={records.data?.items ?? []}
+          pagination={{ pageSize: 20 }}
+        />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          存储用量按月快照统计，口径是「当期峰值」，不在流水表里。
+        </Typography.Text>
+      </Card>
+    </>
+  )
+}

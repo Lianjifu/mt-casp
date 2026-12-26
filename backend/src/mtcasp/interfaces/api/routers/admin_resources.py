@@ -25,6 +25,8 @@ from mtcasp.infrastructure.security.executor_token import (
 from mtcasp.interfaces.api.deps import DbSession, TenantCtx, require_capability
 from mtcasp.interfaces.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from mtcasp.interfaces.api.schemas import (
+    ClusterPoolSummary,
+    ClusterSummaryResponse,
     PriceBookCreate,
     PriceBookResponse,
     PriceItemCreate,
@@ -88,32 +90,32 @@ def create_cluster(
     }
 
 
-@router.get("/clusters")
+@router.get("/clusters", response_model=list[ClusterSummaryResponse])
 def list_clusters(
     session: DbSession,
     ctx: Annotated[TenantCtx, Depends(require_capability(Capability.CLUSTER_MANAGE))],
-) -> list[dict[str, object]]:
+) -> list[ClusterSummaryResponse]:
     """集群列表（含状态与最后心跳）。"""
     clusters = ClusterRepository(session).list_all()
     return [
-        {
-            "id": str(cluster.id),
-            "slug": cluster.slug,
-            "name": cluster.name,
-            "status": cluster.status,
-            "last_heartbeat_at": cluster.last_heartbeat_at.isoformat()
+        ClusterSummaryResponse(
+            id=str(cluster.id),
+            slug=cluster.slug,
+            name=cluster.name,
+            status=cluster.status,
+            last_heartbeat_at=cluster.last_heartbeat_at.isoformat()
             if cluster.last_heartbeat_at
             else None,
-            "pools": [
-                {
-                    "id": str(pool.id),
-                    "slug": pool.slug,
-                    "partition": pool.partition,
-                    "pool_type": pool.pool_type.value,
-                }
+            pools=[
+                ClusterPoolSummary(
+                    id=str(pool.id),
+                    slug=pool.slug,
+                    partition=pool.partition,
+                    pool_type=pool.pool_type.value,
+                )
                 for pool in ResourcePoolRepository(session).list_by_cluster(cluster.id)
             ],
-        }
+        )
         for cluster in clusters
     ]
 
