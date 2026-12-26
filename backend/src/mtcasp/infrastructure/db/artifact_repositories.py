@@ -104,6 +104,73 @@ class ArtifactRepository:
         model = self._session.get(ArtifactModel, artifact_id)
         return _to_record(model) if model else None
 
+    def list_expired(self, *, before: datetime, limit: int = 500) -> list[ArtifactRecord]:
+        """取到期可清理的产物。
+
+        **永久保留的不动**——``PERMANENT`` 永远不清理；
+        没设过期时间的也不动（``STANDARD`` 随项目保留策略走）。
+        """
+        stmt = (
+            select(ArtifactModel)
+            .where(ArtifactModel.retention_class != RetentionClass.PERMANENT.value)
+            .where(ArtifactModel.expires_at.is_not(None))
+            .where(ArtifactModel.expires_at < before)
+            .order_by(ArtifactModel.expires_at)
+            .limit(limit)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_record(model) for model in models]
+
+    def delete(self, artifact_id: uuid.UUID) -> None:
+        """删除产物记录。对象存储里的文件由调用方先删。"""
+        from sqlalchemy import delete as delete_stmt
+
+        self._session.execute(delete_stmt(ArtifactModel).where(ArtifactModel.id == artifact_id))
+        self._session.flush()
+
+    def search(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_ids: list[uuid.UUID] | None = None,
+        kind: ArtifactKind | None = None,
+        job_id: uuid.UUID | None = None,
+        metadata_contains: dict[str, Any] | None = None,
+        filename_contains: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        limit: int = 50,
+    ) -> list[ArtifactRecord]:
+        """检索产物。
+
+        **两层检索**：
+        - L1 元数据过滤——``metadata @> {...}`` 走 GIN 索引；
+        - L2 文件名模糊——``ILIKE`` 走 pg_trgm 索引。
+
+        **租户与项目边界强制**——``tenant_id`` 永远带上，
+        ``project_ids`` 为空集合意味着"什么都看不见"。
+        """
+        stmt = select(ArtifactModel).where(ArtifactModel.tenant_id == tenant_id)
+        if project_ids is not None:
+            if not project_ids:
+                return []
+            stmt = stmt.where(ArtifactModel.project_id.in_(project_ids))
+        if kind is not None:
+            stmt = stmt.where(ArtifactModel.kind == kind.value)
+        if job_id is not None:
+            stmt = stmt.where(ArtifactModel.job_id == job_id)
+        if metadata_contains:
+            stmt = stmt.where(ArtifactModel.artifact_metadata.contains(metadata_contains))
+        if filename_contains:
+            stmt = stmt.where(ArtifactModel.filename.ilike(f"%{filename_contains}%"))
+        if created_after is not None:
+            stmt = stmt.where(ArtifactModel.created_at >= created_after)
+        if created_before is not None:
+            stmt = stmt.where(ArtifactModel.created_at <= created_before)
+        stmt = stmt.order_by(ArtifactModel.created_at.desc(), ArtifactModel.id).limit(limit)
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_record(model) for model in models]
+
 
 def _to_record(model: ArtifactModel) -> ArtifactRecord:
     return ArtifactRecord(

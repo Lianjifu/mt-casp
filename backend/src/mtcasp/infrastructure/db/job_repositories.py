@@ -79,12 +79,18 @@ class JobRepository:
         tenant_id: uuid.UUID,
         project_id: uuid.UUID | None = None,
         status: list[JobStatus] | None = None,
+        project_ids: list[uuid.UUID] | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
     ) -> list[Job]:
         stmt: Select[Any] = select(JobModel).where(JobModel.tenant_id == tenant_id)
         if project_id is not None:
             stmt = stmt.where(JobModel.project_id == project_id)
+        if project_ids is not None:
+            # 只看可见项目——集合为空就是什么都看不见
+            if not project_ids:
+                return []
+            stmt = stmt.where(JobModel.project_id.in_(project_ids))
         if status:
             stmt = stmt.where(JobModel.status.in_([item.value for item in status]))
         if after is not None:

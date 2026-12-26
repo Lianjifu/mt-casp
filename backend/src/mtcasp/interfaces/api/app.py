@@ -27,10 +27,12 @@ from mtcasp.interfaces.api.errors import ErrorCode, ErrorDetail, ErrorResponse, 
 from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
 from mtcasp.interfaces.api.routers import (
     admin_resources,
+    artifacts,
     auth,
     catalog,
     executor,
     files,
+    groups,
     health,
     jobs,
     projects,
@@ -171,6 +173,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router)
     app.include_router(projects.router)
+    app.include_router(groups.router)
+    app.include_router(artifacts.router)
     app.include_router(catalog.router)
     app.include_router(jobs.router)
     app.include_router(quotas.router)

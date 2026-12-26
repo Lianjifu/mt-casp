@@ -100,6 +100,7 @@ CREATE TABLE tenants (
   status        text NOT NULL DEFAULT 'ACTIVE',   -- ACTIVE/SUSPENDED
   settings      jsonb NOT NULL DEFAULT '{}',
   created_at    timestamptz NOT NULL DEFAULT now()
+  updated_at    timestamptz NOT NULL DEFAULT now(),
 );
 
 CREATE TABLE users (
@@ -111,6 +112,7 @@ CREATE TABLE users (
   is_platform_admin boolean NOT NULL DEFAULT false,
   status        text NOT NULL DEFAULT 'ACTIVE',
   created_at    timestamptz NOT NULL DEFAULT now()
+  updated_at    timestamptz NOT NULL DEFAULT now(),
 );
 
 -- 用户在租户内的身份
@@ -121,10 +123,24 @@ CREATE TABLE memberships (
   role          text NOT NULL,        -- TENANT_ADMIN | RESEARCHER | AUDITOR
   status        text NOT NULL DEFAULT 'ACTIVE',
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, user_id)
 );
 
 -- 平台管理员对科研数据的独立授权（越权访问需单独授权 + 审计）
+-- 刷新令牌落库：访问令牌无状态，刷新令牌必须落库才能吊销与防重放
+CREATE TABLE refresh_tokens (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  jti           text NOT NULL,
+  expires_at    timestamptz NOT NULL,
+  revoked_at    timestamptz,
+  replaced_by   text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (jti)
+);
+
 CREATE TABLE admin_data_grants (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   admin_user_id uuid NOT NULL REFERENCES users(id),
@@ -133,6 +149,7 @@ CREATE TABLE admin_data_grants (
   granted_by    uuid NOT NULL REFERENCES users(id),
   expires_at    timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (admin_user_id, tenant_id, scope)
 );
 
@@ -144,7 +161,9 @@ CREATE TABLE projects (
   description   text,
   owner_user_id uuid NOT NULL REFERENCES users(id),
   status        text NOT NULL DEFAULT 'ACTIVE',
+  version       integer NOT NULL DEFAULT 1,     -- 乐观锁
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, slug)
 );
 
@@ -153,6 +172,7 @@ CREATE TABLE project_members (
   user_id       uuid NOT NULL REFERENCES users(id),
   role          text NOT NULL,        -- PROJECT_ADMIN | RESEARCHER | VIEWER
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (project_id, user_id)
 );
 ```
@@ -175,6 +195,7 @@ CREATE TABLE groups (
   leader_user_id uuid REFERENCES users(id),
   status        text NOT NULL DEFAULT 'ACTIVE',
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, slug)
 );
 
@@ -199,6 +220,23 @@ CREATE TABLE project_group_access (
 ALTER TABLE projects ADD COLUMN group_id uuid REFERENCES groups(id);
 CREATE INDEX ON projects (group_id);
 ```
+
+**权限求值取四条路径的并集**（`domain/tenant/rbac.py` `AccessRoles`，
+求值在 `application/access_service.py` `resolve_access`）：
+
+| 路径 | 来源 | 效果 |
+| --- | --- | --- |
+| 租户角色 | `memberships.role` | 租户管理员在租户内可见全部项目 |
+| 项目角色 | `project_members.role` | 项目成员按角色获得能力 |
+| 课题组角色 | `group_members.role` | 组长对本组项目有项目管理等效权限 |
+| 跨组共享 | `project_group_access.permission` | 被授权组的成员可读（`WRITE` 可写） |
+
+规则：
+
+- **每次访问重新求值，不缓存**——撤权立即生效（ADR-5）。
+- 列表类接口**按可见项目过滤**，看不到任何项目的人拿到空列表而不是 403。
+- 详情类接口对无权访问的对象**一律 404**——403 会泄露"这个对象确实存在"。
+- 跨租户访问一律 404（不区分"不存在"与"无权访问"）。
 
 角色矩阵（后端 `domain/tenant/rbac.py` 中以常量表固化，前端同表镜像）：
 
@@ -231,6 +269,19 @@ CREATE INDEX ON projects (group_id);
 ### 2.2 软件与模板
 
 ```sql
+-- 租户对商业软件的授权：派发前硬过滤用
+CREATE TABLE tenant_software_grants (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  license_note  text,
+  expires_at    timestamptz,
+  granted_by    uuid NOT NULL REFERENCES users(id),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, application_id)
+);
+
 CREATE TABLE applications (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id     uuid REFERENCES tenants(id),  -- NULL = 平台级公共软件
@@ -242,6 +293,7 @@ CREATE TABLE applications (
   license_note  text,
   is_active     boolean NOT NULL DEFAULT true,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (COALESCE(tenant_id,'00000000-0000-0000-0000-000000000000'::uuid), slug)
 );
 
@@ -259,6 +311,7 @@ CREATE TABLE application_versions (
   resource_bounds jsonb NOT NULL,     -- {"cpu_min":1,"cpu_max":256,"mem_min_mb":4096,...}
   is_active     boolean NOT NULL DEFAULT true,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (application_id, version)
 );
 
@@ -272,6 +325,7 @@ CREATE TABLE template_versions (
   resource_policy jsonb NOT NULL,     -- 允许的资源范围、超时、节点约束
   is_active     boolean NOT NULL DEFAULT true,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (application_version_id, name, version)
 );
 ```
@@ -294,6 +348,7 @@ CREATE TABLE clusters (
   last_heartbeat_at timestamptz,
   version       integer NOT NULL DEFAULT 1,   -- 乐观锁
   created_at    timestamptz NOT NULL DEFAULT now()
+  updated_at    timestamptz NOT NULL DEFAULT now(),
 );
 
 CREATE TABLE resource_pools (
@@ -310,6 +365,7 @@ CREATE TABLE resource_pools (
   weight        integer NOT NULL DEFAULT 100,  -- 评分用权重
   tenant_allowlist uuid[],            -- 空 = 全租户可用
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (cluster_id, slug)
 );
 
@@ -389,6 +445,8 @@ CREATE TABLE jobs (
   queued_at     timestamptz,
   started_at    timestamptz,
   finished_at   timestamptz,
+  next_eligible_at timestamptz,        -- 再次参与调度的最早时刻（退避重试）
+  skip_count    integer NOT NULL DEFAULT 0,  -- 连续被拒次数
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, idempotency_key)
@@ -413,12 +471,36 @@ CREATE TABLE job_attempts (
   finished_at   timestamptz,
   workspace_path text,               -- /workspace/{t}/{p}/{job}/{attempt}
   submit_receipt jsonb,              -- Executor 侧持久化回执副本
+  collect_retries integer NOT NULL DEFAULT 0,  -- 采集命令重发次数
+  sync_requested_at timestamptz,     -- 最近一次请求 Executor 同步该尝试的时刻
+  last_report_at timestamptz,        -- 已经消化的状态上报时刻
   version       integer NOT NULL DEFAULT 1,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (job_id, attempt_number)
 );
 CREATE INDEX ON job_attempts (status);
 CREATE INDEX ON job_attempts (external_job_id);
+
+-- Executor 上报的作业状态：平台不主动连集群（ADR-1），
+-- 由 Executor 拉调度器状态推上来，平台存下来交给协调器比对（REC-04、REC-05）
+CREATE TABLE attempt_status_reports (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  attempt_id    uuid NOT NULL REFERENCES job_attempts(id) ON DELETE CASCADE,
+  state         text NOT NULL,        -- PENDING|RUNNING|COMPLETED|FAILED|CANCELLED|TIMEOUT|UNKNOWN|MISSING
+  exit_code     integer,
+  external_job_id text,
+  detail        jsonb NOT NULL DEFAULT '{}',
+  reported_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON attempt_status_reports (attempt_id, reported_at DESC);
+
+-- 消费去重表：消息总线是至少一次投递，同一事件重复投递只生效一次（REC-02）
+CREATE TABLE consumed_events (
+  event_id      text PRIMARY KEY,
+  topic         text NOT NULL,
+  consumed_at   timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE job_events (
   id            bigserial PRIMARY KEY,

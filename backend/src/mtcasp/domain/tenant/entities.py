@@ -1,4 +1,4 @@
-"""领域模型：租户、用户、成员、项目。
+"""领域模型：租户、用户、成员、项目、课题组。
 
 纯 dataclass，不依赖 ORM 与 Web 框架；ORM 行到领域对象的转换在
 ``infrastructure/db/repositories`` 中完成。
@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from mtcasp.domain.enums import ProjectRole, TenantRole
+from mtcasp.domain.enums import GroupRole, ProjectRole, SharedPermission, TenantRole
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +68,41 @@ class Project:
     name: str
     owner_user_id: uuid.UUID
     description: str | None = None
+    #: 归属课题组。为空表示租户直管项目。
+    group_id: uuid.UUID | None = None
     status: str = "ACTIVE"
     version: int = 1
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """课题组：组织与授权维度，不是数据隔离边界。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    slug: str
+    name: str
+    leader_user_id: uuid.UUID | None = None
+    status: str = "ACTIVE"
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMember:
+    """组成员。"""
+
+    group_id: uuid.UUID
+    user_id: uuid.UUID
+    role: GroupRole
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectGroupAccess:
+    """跨课题组共享项目。"""
+
+    project_id: uuid.UUID
+    group_id: uuid.UUID
+    permission: SharedPermission
+    granted_by: uuid.UUID | None = None
     created_at: datetime | None = None

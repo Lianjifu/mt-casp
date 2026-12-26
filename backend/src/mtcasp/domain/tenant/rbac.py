@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 from mtcasp.domain.enums import GroupRole, ProjectRole, SharedPermission, TenantRole
@@ -159,3 +160,41 @@ def resolve_capabilities(
 def has_capability(capabilities: frozenset[Capability], required: Capability) -> bool:
     """是否具备某项能力。"""
     return required in capabilities
+
+
+@dataclass(frozen=True, slots=True)
+class AccessRoles:
+    """一次访问在四条身份路径上的角色。
+
+    四条路径是**并集**——命中任一条即可：
+
+    - 租户角色（租户管理员）
+    - 项目角色（项目成员）
+    - 课题组角色（组长对本组项目有项目管理等效权限）
+    - 跨组共享权限（别的组被授权访问本项目）
+
+    **不缓存**——每次请求都重新求值，撤权立即生效（ADR-5）。
+    """
+
+    tenant_role: TenantRole | None = None
+    project_role: ProjectRole | None = None
+    group_role: GroupRole | None = None
+    shared: SharedPermission | None = None
+    is_platform_admin: bool = False
+    has_data_grant: bool = False
+
+    @property
+    def capabilities(self) -> frozenset[Capability]:
+        """本次访问的能力集合。"""
+        return resolve_capabilities(
+            tenant_role=self.tenant_role,
+            project_role=self.project_role,
+            group_role=self.group_role,
+            shared=self.shared,
+            is_platform_admin=self.is_platform_admin,
+            has_data_grant=self.has_data_grant,
+        )
+
+    def allows(self, capability: Capability) -> bool:
+        """是否具备某项能力。"""
+        return capability in self.capabilities

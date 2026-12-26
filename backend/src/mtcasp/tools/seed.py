@@ -13,8 +13,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+import uuid
+
+from sqlalchemy.orm import Session
 
 from mtcasp.domain.enums import ProjectRole, TenantRole
+from mtcasp.infrastructure.db.catalog_repositories import (
+    ApplicationRepository,
+    TemplateRepository,
+)
 from mtcasp.infrastructure.db.engine import session_scope
 from mtcasp.infrastructure.db.repositories import (
     MembershipRepository,
@@ -36,47 +43,154 @@ def seed(
     tenant_role: TenantRole,
     project_slug: str | None,
     project_name: str | None,
+    example_software: bool = True,
+    session: Session | None = None,
 ) -> None:
-    """创建租户、用户、成员与可选项目。"""
-    with session_scope() as session:
-        tenants = TenantRepository(session)
-        tenant = tenants.get_by_slug(tenant_slug)
-        if tenant is None:
-            tenant = tenants.create(slug=tenant_slug, name=tenant_name)
+    """创建租户、用户、成员与可选项目。
 
-        users = UserRepository(session)
-        user = users.get_by_email(email)
-        if user is None:
-            user = users.create(
-                email=email,
-                display_name=display_name,
-                password_hash=hash_password(password),
-                is_platform_admin=is_platform_admin,
+    **幂等**——重复执行不会造出第二份租户、用户或项目。
+
+    ``session`` 可注入已有会话（测试用）；不给就自己开一个事务。
+    """
+    if session is not None:
+        _seed(
+            session,
+            tenant_slug=tenant_slug,
+            tenant_name=tenant_name,
+            email=email,
+            display_name=display_name,
+            password=password,
+            is_platform_admin=is_platform_admin,
+            tenant_role=tenant_role,
+            project_slug=project_slug,
+            project_name=project_name,
+            example_software=example_software,
+        )
+        session.commit()
+        return
+
+    with session_scope() as owned:
+        _seed(
+            owned,
+            tenant_slug=tenant_slug,
+            tenant_name=tenant_name,
+            email=email,
+            display_name=display_name,
+            password=password,
+            is_platform_admin=is_platform_admin,
+            tenant_role=tenant_role,
+            project_slug=project_slug,
+            project_name=project_name,
+            example_software=example_software,
+        )
+
+
+def _seed(
+    session: Session,
+    *,
+    tenant_slug: str,
+    tenant_name: str,
+    email: str,
+    display_name: str,
+    password: str,
+    is_platform_admin: bool,
+    tenant_role: TenantRole,
+    project_slug: str | None,
+    project_name: str | None,
+    example_software: bool,
+) -> None:
+    """在一个会话里造出演示数据。"""
+    tenants = TenantRepository(session)
+    tenant = tenants.get_by_slug(tenant_slug)
+    if tenant is None:
+        tenant = tenants.create(slug=tenant_slug, name=tenant_name)
+
+    users = UserRepository(session)
+    user = users.get_by_email(email)
+    if user is None:
+        user = users.create(
+            email=email,
+            display_name=display_name,
+            password_hash=hash_password(password),
+            is_platform_admin=is_platform_admin,
+        )
+
+    memberships = MembershipRepository(session)
+    roles = memberships.list_roles(user.id)
+    if tenant.id not in roles:
+        memberships.add(tenant_id=tenant.id, user_id=user.id, role=tenant_role)
+
+    if project_slug and project_name:
+        projects = ProjectRepository(session)
+        project = projects.get_by_slug(tenant.id, project_slug)
+        if project is None:
+            project = projects.create(
+                tenant_id=tenant.id,
+                slug=project_slug,
+                name=project_name,
+                description=None,
+                owner_user_id=user.id,
+            )
+            projects.add_member(
+                project_id=project.id, user_id=user.id, role=ProjectRole.PROJECT_ADMIN
             )
 
-        memberships = MembershipRepository(session)
-        roles = memberships.list_roles(user.id)
-        if tenant.id not in roles:
-            memberships.add(tenant_id=tenant.id, user_id=user.id, role=tenant_role)
+    if example_software:
+        _seed_example_software(session, tenant_id=tenant.id)
 
-        if project_slug and project_name:
-            projects = ProjectRepository(session)
-            project = projects.get_by_slug(tenant.id, project_slug)
-            if project is None:
-                project = projects.create(
-                    tenant_id=tenant.id,
-                    slug=project_slug,
-                    name=project_name,
-                    description=None,
-                    owner_user_id=user.id,
-                )
-                projects.add_member(
-                    project_id=project.id, user_id=user.id, role=ProjectRole.PROJECT_ADMIN
-                )
+    print(
+        f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
+        f"平台管理员={is_platform_admin} / 租户角色={tenant_role.value}"
+    )
 
-        print(
-            f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
-            f"平台管理员={is_platform_admin} / 租户角色={tenant_role.value}"
+
+def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
+    """建一个示例软件与模板（幂等）。
+
+    **不塞进迁移**——迁移只管结构，演示数据由显式命令生成，
+    避免生产库被误种。
+    """
+    applications = ApplicationRepository(session)
+    application = applications.get_by_slug(tenant_id, "demo-calc")
+    if application is None:
+        application = applications.create(slug="demo-calc", name="示例计算软件", category="DEMO")
+
+    versions = applications.list_versions(application.id)
+    version = next((item for item in versions if item.version == "1.0.0"), None)
+    if version is None:
+        version = applications.publish_version(
+            application_id=application.id,
+            version="1.0.0",
+            module_name="demo/1.0.0",
+            resource_bounds={
+                "cpu_cores": {"min": 1, "max": 32},
+                "mem_mb": {"min": 1024, "max": 65536},
+            },
+            input_schema={
+                "type": "object",
+                "properties": {"input": {"type": "string"}},
+                "required": ["input"],
+                "additionalProperties": False,
+            },
+            output_spec={"artifacts": ["result.txt"]},
+        )
+
+    templates = TemplateRepository(session)
+    if templates.find_by_name(application_version_id=version.id, name="示例计算") is None:
+        templates.publish(
+            application_version_id=version.id,
+            name="示例计算",
+            spec={
+                "parameters": {
+                    "type": "object",
+                    "properties": {"steps": {"type": "integer"}},
+                    "required": ["steps"],
+                    "additionalProperties": False,
+                },
+                "defaults": {"steps": 100},
+            },
+            resource_policy={"cpu_cores": {"min": 1, "max": 16}},
+            tenant_id=tenant_id,
         )
 
 
@@ -96,6 +210,11 @@ def main() -> None:
     )
     parser.add_argument("--project", default=None, help="同时创建的项目标识")
     parser.add_argument("--project-name", default=None)
+    parser.add_argument(
+        "--no-example-software",
+        action="store_true",
+        help="不创建示例软件与模板",
+    )
     args = parser.parse_args()
 
     seed(
@@ -108,6 +227,7 @@ def main() -> None:
         tenant_role=TenantRole(args.role),
         project_slug=args.project,
         project_name=args.project_name,
+        example_software=not args.no_example_software,
     )
     sys.exit(0)
 

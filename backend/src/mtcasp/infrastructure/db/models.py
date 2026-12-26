@@ -97,11 +97,71 @@ class Project(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     owner_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    #: 归属课题组。为空表示租户直管项目。
+    group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("groups.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     members: Mapped[list[ProjectMember]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
+    )
+
+
+class Group(Base, TimestampMixin):
+    """课题组：租户内的组织与授权维度。
+
+    **不是数据隔离边界**——数据边界仍然是项目。
+    """
+
+    __tablename__ = "groups"
+    __table_args__ = (UniqueConstraint("tenant_id", "slug", name="uq_groups_tenant_id_slug"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    leader_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE")
+
+
+class GroupMember(Base):
+    """组成员。"""
+
+    __tablename__ = "group_members"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ProjectGroupAccess(Base):
+    """跨课题组共享项目。
+
+    **共享只授到项目粒度**——不打通文件直传权限，
+    文件仍要按产物授权单独放行。
+    """
+
+    __tablename__ = "project_group_access"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission: Mapped[str] = mapped_column(String(16), nullable=False)
+    granted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
 
@@ -711,6 +771,135 @@ class AttemptStatusReport(Base):
     )
 
 
+class UsageRecord(Base):
+    """用量流水（流量表）。
+
+    **按 Attempt 记**——一个尝试的核时、卡时、内存时长各记一条。
+    ``UNIQUE(attempt_id, external_ref)`` 保证重复采集不重复计费。
+    """
+
+    __tablename__ = "usage_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    pool_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("resource_pools.id"), nullable=True
+    )
+    #: SLURM_SACCT | PLATFORM_ESTIMATE
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: sacct 的 JobID+step，去重键
+    external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    cpu_cores: Mapped[int] = mapped_column(Integer, nullable=False)
+    gpu_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mem_mb: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    duration_seconds: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
+    core_hours: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False)
+    gpu_hours: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False)
+    mem_gb_hours: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False)
+    #: 当日存储占用折算的 GB·天（派生自快照，权威在快照表）
+    storage_gb_days: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False, default=0)
+    #: CHARGED | VOID | BILLED
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="CHARGED")
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "attempt_id", "external_ref", name="uq_usage_records_attempt_id_external_ref"
+        ),
+    )
+
+
+class StorageUsageSnapshot(Base):
+    """存储存量快照。
+
+    **存量不是流量**——存储占用按月快照，月末固化峰值；
+    快照表是权威，``usage_records.storage_gb_days`` 只是派生流水。
+    """
+
+    __tablename__ = "storage_usage_snapshots"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: 快照月份，月初 1 日
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    #: 当期期末占用
+    total_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: 当期峰值
+    peak_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    artifact_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    measured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PriceBook(Base):
+    """单价簿。
+
+    **已激活的价簿不可修改**——历史账单要对得上，改价只能新建价簿。
+    """
+
+    __tablename__ = "price_books"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    #: GLOBAL | TENANT | RESOURCE_POOL
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: tenant_id / pool_id；为空表示全局
+    scope_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    #: 为空表示长期有效
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: DRAFT | ACTIVE | EXPIRED
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PriceItem(Base):
+    """单价条目。同一价簿内资源类型唯一。"""
+
+    __tablename__ = "price_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    price_book_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("price_books.id", ondelete="CASCADE"), nullable=False
+    )
+    #: CPU_CORE_HOUR | GPU_HOUR | MEM_GB_HOUR | STORAGE_GB_MONTH
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False)
+    unit_price: Mapped[float] = mapped_column(Numeric(18, 6), nullable=False)
+    #: 起步计费量
+    min_charge: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "price_book_id", "resource_type", name="uq_price_items_price_book_id_resource_type"
+        ),
+    )
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -736,6 +925,10 @@ class OutboxEvent(Base):
 
 Index("ix_memberships_tenant_id", Membership.tenant_id)
 Index("ix_projects_tenant_id_created_at", Project.tenant_id, Project.created_at)
+Index("ix_projects_group_id", Project.group_id)
+Index("ix_groups_tenant_id", Group.tenant_id)
+Index("ix_group_members_user_id", GroupMember.user_id)
+Index("ix_project_group_access_group_id", ProjectGroupAccess.group_id)
 Index("ix_refresh_tokens_user_id", RefreshToken.user_id)
 Index("ix_admin_data_grants_lookup", AdminDataGrant.admin_user_id, AdminDataGrant.tenant_id)
 Index("ix_applications_category", Application.category)
@@ -760,6 +953,25 @@ Index(
     AttemptStatusReport.reported_at.desc(),
 )
 Index("ix_artifacts_job_id_kind", Artifact.job_id, Artifact.kind)
+#: 科研元数据检索：GIN + jsonb_path_ops，支持 ``metadata @> {...}`` 包含查询
+Index(
+    "ix_artifacts_metadata_gin",
+    Artifact.artifact_metadata,
+    postgresql_using="gin",
+    postgresql_ops={"metadata": "jsonb_path_ops"},
+)
+#: 文件名模糊检索：GIN + trigram
+Index(
+    "ix_artifacts_filename_trgm",
+    Artifact.filename,
+    postgresql_using="gin",
+    postgresql_ops={"filename": "gin_trgm_ops"},
+)
+Index("ix_usage_records_tenant_recorded", UsageRecord.tenant_id, UsageRecord.recorded_at)
+Index("ix_usage_records_project_id", UsageRecord.project_id)
+Index("ix_usage_records_job_id", UsageRecord.job_id)
+Index("ix_storage_usage_snapshots_month", StorageUsageSnapshot.month)
+Index("ix_price_books_scope", PriceBook.scope_type, PriceBook.scope_id, PriceBook.effective_from)
 Index(
     "ix_artifacts_tenant_project_created",
     Artifact.tenant_id,

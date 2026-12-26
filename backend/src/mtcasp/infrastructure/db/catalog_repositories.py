@@ -188,6 +188,24 @@ class TemplateRepository:
         model = self._session.get(TemplateVersionModel, template_version_id)
         return _to_template_version(model) if model else None
 
+    def find_by_name(
+        self, *, application_version_id: uuid.UUID, name: str
+    ) -> TemplateVersion | None:
+        """按名字找模板的最新版。
+
+        种子脚本用它保证幂等——``publish`` 对同名模板是**递增版本**，
+        重复调用会造出一串同名模板。
+        """
+        stmt = (
+            select(TemplateVersionModel)
+            .where(TemplateVersionModel.application_version_id == application_version_id)
+            .where(TemplateVersionModel.name == name)
+            .order_by(TemplateVersionModel.version.desc())
+            .limit(1)
+        )
+        model = self._session.execute(stmt).scalar_one_or_none()
+        return _to_template_version(model) if model else None
+
     def next_version(self, *, application_version_id: uuid.UUID, name: str) -> int:
         """同名模板的下一个版本号。"""
         stmt = select(TemplateVersionModel.version).where(

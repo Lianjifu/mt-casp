@@ -660,6 +660,61 @@ Executor 用同一条上报通道回答。
 55. 任务状态与事件流不一致时无法修正 → 修正目标状态未必能从当前状态合法迁移，
     走 `update_status` 会被状态机拦下。已补 `JobRepository.force_status`（只给一致性修复用）。
 
+### B2 剩余（课题组、检索、用量与单价）：已完成并通过验证
+
+**课题组是授权维度，不是数据隔离边界**（ADR-5）——数据边界仍然是项目。
+四条身份路径（租户角色 / 项目角色 / 课题组角色 / 跨组共享授权）求并集，
+每次请求重新求值，撤权立即生效。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| DB-14 | ✅ 已验证 | `application/retention_service.py`（按保留类清理；对象删不掉就留记录） |
+| DB-16 | ✅ 已验证 | `scripts/check_schema_doc.py`（文档 DDL 与 ORM 逐列对照，不一致非零退出，已接进 CI） |
+| DB-19 | ✅ 已验证 | `tools/seed.py`（演示租户 + 示例软件模板，幂等可重复执行） |
+| DB-21 | ✅ 已验证 | 迁移 `0008_groups_and_sharing`：`groups` / `group_members` / `project_group_access` / `projects.group_id` |
+| DB-22 | ✅ 已验证 | 迁移 `0009_usage_pricing_and_search`：`metadata` GIN（jsonb_path_ops）+ `filename` pg_trgm |
+| DB-23 | ✅ 已验证 | `usage_records`（流量表，`UNIQUE(attempt_id, external_ref)` 去重）+ `storage_usage_snapshots`（存量快照，峰值只增不减） |
+| DB-24 | ✅ 已验证 | `price_books` / `price_items`（作用域 + 生效期；已激活的价簿不可改） |
+| API-25 | ✅ 已验证 | `routers/groups.py`（建组、成员增删）+ `POST/DELETE /projects/{id}/groups`（跨组授权） |
+| API-26 | ✅ 已验证 | `domain/tenant/rbac.py` `AccessRoles` + `application/access_service.py` `resolve_access` / `ensure_capability`；任务与项目接口改走项目级校验 |
+| API-27 | ✅ 已验证 | `routers/artifacts.py`（L1 元数据 + L2 文件名检索、详情、批量下载 URL） |
+
+**新增表**（迁移 `0008`、`0009`）：`groups`、`group_members`、`project_group_access`、
+`usage_records`、`storage_usage_snapshots`、`price_books`、`price_items`。
+
+**权限口径的变化**：原先任务与项目接口只校验租户级能力，
+研究者能访问自己没参与的项目——**数据边界漏了**。
+现在项目级接口按四条身份路径求值，列表按可见项目过滤，
+详情与批量下载对无权访问的产物一律 404（403 会泄露"确实存在"）。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 158 files already formatted |
+| `mypy`（strict） | Success: no issues found in 106 source files |
+| `pytest`（全量，含集成） | 377 passed |
+| `alembic downgrade 0007` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| 文档 DDL 对照 | 文档与实现一致（核对 33 张表） |
+| OpenAPI 契约 | 43 个路径，已入库 `backend/openapi.json` |
+
+**实现过程中发现并修复的缺陷**
+
+56. 任务与项目接口只做租户级鉴权 → 研究者能访问自己没参与的项目。
+    已改为按四条身份路径求值（`resolve_access`），列表按可见项目过滤。
+57. `cancel_job` 对 `CANCELLING` 状态的任务再次取消 → 目标状态算成 `CANCELLED`，
+    本地直接判死而底层作业还在跑。已改为拒绝并返回 409。
+58. 列表接口挂租户级能力门槛 → 一个项目都看不到的人拿到 403 而不是空列表。
+    已改为只做可见项目过滤。
+59. `groups` 表的 ORM 用了 `TimestampMixin`（带 `updated_at`）而迁移只建了 `created_at`
+    → 运行期报 `column groups.updated_at does not exist`。已补迁移。
+60. `usage_records` 的唯一约束名与迁移不一致、`artifacts` 的两个检索索引没进 ORM 元数据
+    → `alembic check` 报漂移。已对齐。
+61. 产物检索用应用时钟与数据库时钟混用 + `ON CONFLICT` 去重用 `rowcount` 判断
+    → psycopg3 返回 -1，去重永远判定为"首次消费"。已改用 `RETURNING` 判断。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -670,17 +725,17 @@ Executor 用同一条上报通道回答。
 
 ## 7. 下一步
 
-B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，B4 的调度派发核心、
-EXE-01~16 的 Executor 客户端，以及 B5 的恢复与一致性（REC-01~12、API-12）均已落地并通过验证，
-接下来按里程碑推进：
+B1 骨架、B2 的软件模板与资源池、任务提交与配额预占、课题组与检索，B4 的调度派发核心、
+EXE-01~16 的 Executor 客户端，以及 B5 的恢复与一致性（REC-01~12、API-12）
+均已落地并通过验证，接下来按里程碑推进：
 
-1. **B2 剩余**（DB-14、DB-16、DB-19、DB-21、DB-23~24、API-25~27）——产物检索索引（GIN / pg_trgm）、
-   存储快照表、单价簿、科研数据检索。
-2. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
-3. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算；
+1. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+2. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算；
    顺带补上"只重采不重算"的通道（B5 的重试策略里 `recompute=False` 的类别目前按终态处理）。
+   `usage_records` / `price_books` 的模型已就位，本批次补采集与计价流程。
+3. **B8 管理与硬化**（API-15、OBS-01~05、SEC-01~06）——审计日志、指标看板、告警接入。
 4. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
 尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群（Executor 只在假集群上验证过）、
-未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次（API-13）、
+未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次（API-13）与成本估算接口（API-28~29）、
 故障注入测试集与取消/完成竞争测试（TST-07~08）。

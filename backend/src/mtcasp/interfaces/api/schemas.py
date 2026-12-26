@@ -111,6 +111,8 @@ class ProjectResponse(BaseModel):
     name: str
     description: str | None = None
     owner_user_id: uuid.UUID
+    #: 归属课题组。为空表示租户直管项目。
+    group_id: uuid.UUID | None = None
     status: str
     version: int = 1
     created_at: datetime | None = None
@@ -128,6 +130,102 @@ class ProjectMemberResponse(BaseModel):
 
     user_id: uuid.UUID
     role: str
+
+
+class GroupCreate(BaseModel):
+    """创建课题组请求。"""
+
+    slug: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
+    leader_user_id: uuid.UUID | None = None
+
+
+class GroupResponse(BaseModel):
+    """课题组响应。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    slug: str
+    name: str
+    leader_user_id: uuid.UUID | None = None
+    status: str
+    member_count: int = 0
+    project_count: int = 0
+    created_at: datetime | None = None
+
+
+class GroupMemberRequest(BaseModel):
+    """添加/调整组成员请求。"""
+
+    user_id: uuid.UUID
+    role: str = Field(description="LEADER | MEMBER")
+
+
+class GroupMemberResponse(BaseModel):
+    """组成员响应。"""
+
+    user_id: uuid.UUID
+    role: str
+
+
+class ProjectShareRequest(BaseModel):
+    """跨组共享请求。"""
+
+    group_id: uuid.UUID
+    permission: str = Field(description="VIEW | WRITE")
+
+
+class ProjectShareResponse(BaseModel):
+    """跨组共享响应。"""
+
+    project_id: uuid.UUID
+    group_id: uuid.UUID
+    permission: str
+    granted_by: uuid.UUID | None = None
+
+
+class ArtifactResponse(BaseModel):
+    """产物响应。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    project_id: uuid.UUID
+    job_id: uuid.UUID | None = None
+    attempt_id: uuid.UUID | None = None
+    kind: str
+    filename: str
+    object_key: str
+    content_type: str | None = None
+    size_bytes: int
+    checksum_sha256: str
+    #: 科研语义元数据，字段由模板的 ``output_spec.metadata_schema`` 定义
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    retention_class: str = "STANDARD"
+    created_at: datetime | None = None
+
+
+class BatchDownloadRequest(BaseModel):
+    """批量下载请求。"""
+
+    artifact_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+    expires_seconds: int = Field(default=900, ge=60, le=86_400)
+
+
+class DownloadTicket(BaseModel):
+    """单个文件的下载票据。"""
+
+    artifact_id: uuid.UUID
+    filename: str
+    url: str
+    expires_in: int
+
+
+class BatchDownloadResponse(BaseModel):
+    """批量下载响应。"""
+
+    items: list[DownloadTicket] = Field(default_factory=list)
+    #: 没权限或不存在而被跳过的产物 ID
+    skipped: list[uuid.UUID] = Field(default_factory=list)
 
 
 class CapabilitiesResponse(BaseModel):

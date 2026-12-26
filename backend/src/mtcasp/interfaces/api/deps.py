@@ -22,7 +22,7 @@ from mtcasp.infrastructure.db.repositories import (
     TenantRepository,
     UserRepository,
 )
-from mtcasp.interfaces.api.errors import ForbiddenError, UnauthorizedError
+from mtcasp.interfaces.api.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from mtcasp.interfaces.api.security import AccessTokenClaims, TokenError, TokenService
 from mtcasp.settings import get_settings
 
@@ -77,6 +77,8 @@ class TenantContext:
     tenant_role: TenantRole | None
     is_platform_admin: bool
     capabilities: frozenset[Capability]
+    #: 平台管理员是否有科研数据授权（只对其有意义）
+    has_data_grant: bool = False
 
     def require(self, capability: Capability) -> None:
         """校验能力，不具备则抛 403。"""
@@ -126,6 +128,7 @@ def get_tenant_context(
         tenant_role=tenant_role,
         is_platform_admin=user.is_platform_admin,
         capabilities=capabilities,
+        has_data_grant=has_data_grant,
     )
 
 
@@ -149,10 +152,67 @@ def _resolve_tenant_id(session: Session, value: str) -> uuid.UUID:
 
 
 def require_capability(capability: Capability) -> Any:
-    """生成要求某项能力的依赖。"""
+    """生成要求某项能力的依赖。**租户级**——项目级用下面两个。"""
 
     def dependency(ctx: TenantCtx) -> TenantContext:
         ctx.require(capability)
+        return ctx
+
+    return dependency
+
+
+def require_project_capability(capability: Capability) -> Any:
+    """生成按项目校验能力的依赖（路由需带 ``project_id`` 路径参数）。
+
+    **项目级能力要看四条身份路径**——租户角色、项目角色、
+    课题组角色与跨组共享授权，命中任一即可。
+    """
+    from mtcasp.application.access_service import ensure_capability
+
+    def dependency(
+        project_id: uuid.UUID,
+        session: DbSession,
+        ctx: TenantCtx,
+    ) -> TenantContext:
+        ensure_capability(
+            session,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
+            project_id=project_id,
+            capability=capability,
+            is_platform_admin=ctx.is_platform_admin,
+            has_data_grant=ctx.has_data_grant,
+        )
+        return ctx
+
+    return dependency
+
+
+def require_job_capability(capability: Capability) -> Any:
+    """生成按任务所属项目校验能力的依赖（路由需带 ``job_id`` 路径参数）。
+
+    任务挂在项目下——**数据边界是项目**，所以按任务授权要先落到项目。
+    """
+    from mtcasp.application.access_service import ensure_capability
+    from mtcasp.infrastructure.db.job_repositories import JobRepository
+
+    def dependency(
+        job_id: uuid.UUID,
+        session: DbSession,
+        ctx: TenantCtx,
+    ) -> TenantContext:
+        job = JobRepository(session).get(ctx.tenant_id, job_id)
+        if job is None:
+            raise NotFoundError("任务不存在")
+        ensure_capability(
+            session,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
+            project_id=job.project_id,
+            capability=capability,
+            is_platform_admin=ctx.is_platform_admin,
+            has_data_grant=ctx.has_data_grant,
+        )
         return ctx
 
     return dependency

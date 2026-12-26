@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import Select, select, update
+from sqlalchemy import Select, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -173,6 +173,7 @@ class ProjectRepository:
         name: str,
         owner_user_id: uuid.UUID,
         description: str | None = None,
+        group_id: uuid.UUID | None = None,
     ) -> Project:
         model = ProjectModel(
             tenant_id=tenant_id,
@@ -180,6 +181,7 @@ class ProjectRepository:
             name=name,
             description=description,
             owner_user_id=owner_user_id,
+            group_id=group_id,
         )
         self._session.add(model)
         flush_or_duplicate(self._session, duplicate_message=f"项目标识已存在: {slug}")
@@ -200,12 +202,22 @@ class ProjectRepository:
         return _to_project(model) if model else None
 
     def list_page(
-        self, *, tenant_id: uuid.UUID, after: tuple[datetime, uuid.UUID] | None, limit: int
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_ids: list[uuid.UUID] | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int,
     ) -> list[Project]:
         """按 (created_at, id) 游标翻页。"""
         stmt = _tenant_scoped(
             select(ProjectModel).where(ProjectModel.status == "ACTIVE"), ProjectModel, tenant_id
         )
+        if project_ids is not None:
+            # 只列有权访问的项目——集合为空就是什么都看不见
+            if not project_ids:
+                return []
+            stmt = stmt.where(ProjectModel.id.in_(project_ids))
         if after is not None:
             created_at, project_id = after
             stmt = stmt.where(
@@ -252,6 +264,61 @@ class ProjectRepository:
         )
         role = self._session.execute(stmt).scalar_one_or_none()
         return ProjectRole(role) if role else None
+
+    def list_by_group(self, tenant_id: uuid.UUID, group_id: uuid.UUID) -> list[Project]:
+        """列出某课题组下的项目。"""
+        stmt = (
+            select(ProjectModel)
+            .where(ProjectModel.tenant_id == tenant_id)
+            .where(ProjectModel.group_id == group_id)
+            .order_by(ProjectModel.created_at)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_project(model) for model in models]
+
+    def list_accessible_project_ids(
+        self, *, tenant_id: uuid.UUID, user_id: uuid.UUID
+    ) -> list[uuid.UUID]:
+        """用户可访问的项目 ID 集合。
+
+        三条路径求并集：项目成员、所属课题组��的项目、
+        被共享给用户所在组的项目。
+
+        **租户管理员不受限**——他们在租户内能看见全部项目，
+        这由调用方按租户角色决定是否用这个集合过滤。
+        """
+        from mtcasp.infrastructure.db.models import (
+            GroupMember as GroupMemberModel,
+        )
+        from mtcasp.infrastructure.db.models import (
+            ProjectGroupAccess as ProjectGroupAccessModel,
+        )
+
+        member_of = select(ProjectMemberModel.project_id).where(
+            ProjectMemberModel.user_id == user_id
+        )
+        in_own_group = (
+            select(ProjectModel.id)
+            .join(GroupMemberModel, GroupMemberModel.group_id == ProjectModel.group_id)
+            .where(GroupMemberModel.user_id == user_id)
+        )
+        shared_with_my_group = (
+            select(ProjectGroupAccessModel.project_id)
+            .join(GroupMemberModel, GroupMemberModel.group_id == ProjectGroupAccessModel.group_id)
+            .where(GroupMemberModel.user_id == user_id)
+        )
+        stmt = (
+            select(ProjectModel.id)
+            .where(ProjectModel.tenant_id == tenant_id)
+            .where(
+                or_(
+                    ProjectModel.id.in_(member_of),
+                    ProjectModel.id.in_(in_own_group),
+                    ProjectModel.id.in_(shared_with_my_group),
+                )
+            )
+        )
+        return list(self._session.execute(stmt).scalars().all())
 
     def update(
         self,
@@ -386,6 +453,7 @@ def _to_project(model: ProjectModel) -> Project:
         name=model.name,
         description=model.description,
         owner_user_id=model.owner_user_id,
+        group_id=model.group_id,
         status=model.status,
         version=model.version,
         created_at=model.created_at,

@@ -22,6 +22,13 @@ from mtcasp.settings import Settings, get_settings
 #: 平台自己的表（按依赖倒序删除）
 _OWN_TABLES = (
     "artifacts",
+    "usage_records",
+    "storage_usage_snapshots",
+    "price_items",
+    "price_books",
+    "project_group_access",
+    "group_members",
+    "groups",
     "attempt_status_reports",
     "consumed_events",
     "job_events",
@@ -105,8 +112,9 @@ def clean_db(engine: object) -> Iterator[None]:
                 "template_versions, tenant_software_grants, clusters, resource_pools, "
                 "jobs, job_attempts, job_events, tenant_quotas, resource_reservations, "
                 "dispatch_records, executor_commands, submit_receipts, artifacts, "
-                "attempt_status_reports, consumed_events, "
-                "outbox_events CASCADE"
+                "attempt_status_reports, consumed_events, groups, group_members, "
+                "project_group_access, usage_records, storage_usage_snapshots, "
+                "price_items, price_books, outbox_events CASCADE"
             )
         )
 

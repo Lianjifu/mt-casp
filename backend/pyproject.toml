@@ -69,6 +69,7 @@ ignore = [
 "tests/**" = ["S", "B011"]
 "migrations/**" = ["E501"]
 "src/mtcasp/tools/**" = ["T201"]   # CLI 工具需要向终端输出结果
+"scripts/**" = ["T201"]           # 校验脚本的输出就是给人看的
 
 [tool.ruff.lint.isort]
 known-first-party = ["mtcasp"]
