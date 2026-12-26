@@ -42,6 +42,8 @@ class Capability(StrEnum):
     TEMPLATE_MANAGE = "template.manage"
     RESOURCE_READ = "resource.read"
     CLUSTER_MANAGE = "cluster.manage"
+    #: 单价簿管理——只有平台管理员有这个能力
+    PRICE_MANAGE = "price.manage"
 
 
 _VIEW_ONLY: frozenset[Capability] = frozenset(

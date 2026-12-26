@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from mtcasp.cluster_executor.adapters.base import (
+    AccountingStep,
     JobStatus,
     NodeInfo,
     QueueSnapshot,
@@ -185,6 +186,29 @@ class SlurmAdapter:
                 return SubmitResult(external_job_id=raw_id, stdout=result.stdout, confirmed=True)
         return None
 
+    # ---- 记账 ----
+
+    def collect_accounting(self, external_job_id: str) -> tuple[AccountingStep, ...]:
+        """采集作业记账。
+
+        ``sacct -X`` 只给作业总量——按步骤分开统计会把
+        ``.batch`` / ``.extern`` 这些调度开销算进去，等于重复计费。
+        """
+        result = self._runner.run(
+            [
+                self._sacct,
+                "-X",
+                "-j",
+                external_job_id,
+                "-n",
+                "-P",
+                "--format=JobID,State,Elapsed,AllocCPUS,MaxRSS,AllocTRES",
+            ]
+        )
+        if result.returncode != 0:
+            return ()
+        return parse_sacct_accounting(result.stdout, job_id=external_job_id)
+
     # ---- 快照 ----
 
     def queue_snapshot(self) -> QueueSnapshot:
@@ -317,3 +341,108 @@ _JOB_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 def is_valid_job_name(name: str) -> bool:
     """作业名是否合法（Slurm 限制 + 幂等键要求）。"""
     return bool(_JOB_NAME_PATTERN.match(name)) and len(name) <= 64
+
+
+def parse_sacct_accounting(stdout: str, *, job_id: str | None = None) -> tuple[AccountingStep, ...]:
+    """解析 ``sacct`` 的记账输出。
+
+    **只取主作业行**——``.batch`` / ``.extern`` 是调度开销，
+    单独计一份就等于重复收费。
+    """
+    steps: list[AccountingStep] = []
+    for line in stdout.strip().splitlines():
+        if not line.strip():
+            continue
+        fields = [item.strip() for item in line.split("|")]
+        if len(fields) < 6:
+            continue
+        raw_id, _state, elapsed, alloc_cpus, max_rss, alloc_tres = fields[:6]
+        if "." in raw_id:
+            continue
+        if job_id is not None and raw_id != job_id:
+            continue
+        steps.append(
+            AccountingStep(
+                external_ref=raw_id,
+                cpu_cores=parse_cpu_cores(alloc_cpus),
+                gpu_count=parse_gpu_count(alloc_tres),
+                mem_mb=parse_memory_mb(max_rss),
+                duration_seconds=parse_elapsed_seconds(elapsed),
+            )
+        )
+    return tuple(steps)
+
+
+def parse_elapsed_seconds(text: str) -> float:
+    """``HH:MM:SS`` → 秒。也接受 ``D-HH:MM:SS`` 与 ``MM:SS``。"""
+    value = text.strip()
+    if not value:
+        return 0.0
+    days = 0
+    if "-" in value:
+        day_part, _, value = value.partition("-")
+        try:
+            days = int(day_part)
+        except ValueError:
+            return 0.0
+    parts = value.split(":")
+    try:
+        numbers = [float(item) for item in parts]
+    except ValueError:
+        return 0.0
+    if len(numbers) == 3:
+        hours, minutes, seconds = numbers
+    elif len(numbers) == 2:
+        hours = 0.0
+        minutes, seconds = numbers
+    else:
+        return 0.0
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def parse_cpu_cores(text: str) -> int:
+    """分配的核数。``2.50`` 这种小数要向上取整——按实际占用的核算。"""
+    value = text.strip()
+    if not value:
+        return 0
+    try:
+        return max(0, int(float(value)))
+    except ValueError:
+        return 0
+
+
+def parse_memory_mb(text: str) -> int:
+    """``MaxRSS`` → MB。
+
+    ``sacct`` 的 ``MaxRSS`` 默认单位是 K——不带后缀按 K 算。
+    """
+    value = text.strip()
+    if not value:
+        return 0
+    unit = "K"
+    if value[-1].upper() in {"K", "M", "G", "T"}:
+        unit = value[-1].upper()
+        value = value[:-1]
+    try:
+        amount = float(value)
+    except ValueError:
+        return 0
+    factor = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}[unit]
+    return int(amount * factor)
+
+
+def parse_gpu_count(text: str) -> int:
+    """从 ``AllocTRES`` 里取 GPU 数量。
+
+    形如 ``cpu=4,mem=8G,gres/gpu=2``——键名带 ``gpu`` 的都算。
+    """
+    total = 0
+    for item in text.split(","):
+        key, _, value = item.partition("=")
+        if "gpu" not in key.lower():
+            continue
+        try:
+            total += int(float(value))
+        except ValueError:
+            continue
+    return total

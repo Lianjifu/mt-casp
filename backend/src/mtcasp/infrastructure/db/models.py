@@ -771,6 +771,87 @@ class AttemptStatusReport(Base):
     )
 
 
+class ResultSummary(Base):
+    """解析产物。
+
+    **一次尝试一个解析器版本一行**——
+    解析重试（RUN-06）幂等重写这一行，不追加。
+    """
+
+    __tablename__ = "result_summaries"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    parser_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    parser_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: CONVERGED | NOT_CONVERGED | INVALID | UNKNOWN
+    computation_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: {"energy_per_atom": {"value": -3.21, "unit": "eV"}, ...}
+    metrics: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    #: 规则、阈值与通过与否
+    validation: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    artifact_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "attempt_id",
+            "parser_key",
+            "parser_version",
+            name="uq_result_summaries_attempt_id_parser_key_parser_version",
+        ),
+    )
+
+
+class AuditLog(Base):
+    """审计日志。
+
+    **只追加**——谁在什么时候对什么做了什么、结果如何。
+    冲正、数据下载、管理员访问科研数据都要留痕。
+    """
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    #: USER | SYSTEM | EXECUTOR
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: ALLOW | DENY
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class UsageRecord(Base):
     """用量流水（流量表）。
 
@@ -966,6 +1047,13 @@ Index(
     Artifact.filename,
     postgresql_using="gin",
     postgresql_ops={"filename": "gin_trgm_ops"},
+)
+Index("ix_audit_logs_tenant_created", AuditLog.tenant_id, AuditLog.created_at)
+Index("ix_result_summaries_job_id", ResultSummary.job_id)
+Index(
+    "ix_result_summaries_tenant_status",
+    ResultSummary.tenant_id,
+    ResultSummary.computation_status,
 )
 Index("ix_usage_records_tenant_recorded", UsageRecord.tenant_id, UsageRecord.recorded_at)
 Index("ix_usage_records_project_id", UsageRecord.project_id)

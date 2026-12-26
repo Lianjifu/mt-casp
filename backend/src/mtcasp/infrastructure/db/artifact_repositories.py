@@ -104,6 +104,65 @@ class ArtifactRepository:
         model = self._session.get(ArtifactModel, artifact_id)
         return _to_record(model) if model else None
 
+    def update_metadata(
+        self,
+        artifact_id: uuid.UUID,
+        *,
+        metadata: dict[str, Any] | None = None,
+        retention_class: RetentionClass | None = None,
+        expires_at: datetime | None = None,
+    ) -> ArtifactRecord:
+        """补充产物元数据与保留策略。
+
+        **归档时写**——解析出的科研语义与校验结果写进元数据，
+        检索与计量都靠它。
+        """
+        from sqlalchemy import update as update_stmt
+
+        values: dict[str, Any] = {}
+        if metadata is not None:
+            values["artifact_metadata"] = metadata
+        if retention_class is not None:
+            values["retention_class"] = retention_class.value
+        if expires_at is not None:
+            values["expires_at"] = expires_at
+        self._session.execute(
+            update_stmt(ArtifactModel).where(ArtifactModel.id == artifact_id).values(**values)
+        )
+        self._session.flush()
+        record = self.get(artifact_id)
+        if record is None:
+            raise LookupError("产物不存在")
+        return record
+
+    def storage_summary(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_id: uuid.UUID | None = None,
+        exclude_expired_before: datetime | None = None,
+    ) -> tuple[int, int]:
+        """当前存储占用汇总。返回 ``(字节数, 产物数)``。
+
+        **待清理项不算占用**——``expires_at`` 已过期的产物
+        马上就要被清掉，算进占用会让账面虚高。
+        """
+        from sqlalchemy import func
+
+        stmt = select(
+            func.coalesce(func.sum(ArtifactModel.size_bytes), 0),
+            func.count(ArtifactModel.id),
+        ).where(ArtifactModel.tenant_id == tenant_id)
+        if project_id is not None:
+            stmt = stmt.where(ArtifactModel.project_id == project_id)
+        if exclude_expired_before is not None:
+            stmt = stmt.where(
+                (ArtifactModel.expires_at.is_(None))
+                | (ArtifactModel.expires_at > exclude_expired_before)
+            )
+        total, count = self._session.execute(stmt).one()
+        return int(total or 0), int(count or 0)
+
     def list_expired(self, *, before: datetime, limit: int = 500) -> list[ArtifactRecord]:
         """取到期可清理的产物。
 

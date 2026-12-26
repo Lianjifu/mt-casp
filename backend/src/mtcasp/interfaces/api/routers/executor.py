@@ -19,8 +19,17 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
 from mtcasp.application.reconcile_service import record_attempt_status
+from mtcasp.application.usage_service import (
+    StepUsage,
+    check_sacct_consistency,
+    compute_usage,
+    estimate_attempt_usage,
+    record_attempt_usage,
+    template_no_charge_on_failure,
+)
 from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.executor.entities import CommandType
+from mtcasp.domain.job.entities import Job, JobAttempt
 from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
 from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository
 from mtcasp.infrastructure.db.dispatch_repositories import (
@@ -28,8 +37,10 @@ from mtcasp.infrastructure.db.dispatch_repositories import (
     ExecutorCommandRepository,
     SubmitReceiptRepository,
 )
-from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.db.job_repositories import JobRepository, OutboxRepository
+from mtcasp.infrastructure.messaging.bus import Topic
 from mtcasp.infrastructure.object_storage.client import build_object_storage
+from mtcasp.infrastructure.observability.alerts import LoggingAlertSink
 from mtcasp.infrastructure.observability.logging import get_logger
 from mtcasp.infrastructure.security.executor_token import verify_executor_token
 from mtcasp.interfaces.api.deps import DbSession
@@ -48,6 +59,7 @@ from mtcasp.interfaces.api.schemas import (
     ExecutorStatusReport,
     ExecutorSubmitReport,
     ExecutorUploadRequest,
+    ExecutorUsageReport,
 )
 from mtcasp.settings import get_settings
 
@@ -294,6 +306,76 @@ def report_status(
     return {"attempt_id": str(attempt_id), "state": payload.state}
 
 
+@router.post("/attempts/{attempt_id}/usage")
+def report_usage(
+    attempt_id: uuid.UUID,
+    payload: ExecutorUsageReport,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """上报调度器记账。
+
+    **幂等**——去重靠 ``(attempt_id, external_ref)`` 唯一约束，
+    同一段作业重复上报不会重复计费（RUN-08）。
+    """
+    attempt = JobRepository(session).get_attempt(attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+    if attempt.cluster_id is not None and attempt.cluster_id != cluster_id:
+        raise NotFoundError("执行尝试不存在")
+    job = JobRepository(session).get_any(attempt.job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+
+    steps = [
+        StepUsage(
+            external_ref=item.external_ref,
+            cpu_cores=item.cpu_cores,
+            gpu_count=item.gpu_count,
+            mem_mb=item.mem_mb,
+            duration_seconds=item.duration_seconds,
+        )
+        for item in payload.steps
+    ]
+    recorded = record_attempt_usage(
+        session,
+        tenant_id=job.tenant_id,
+        project_id=job.project_id,
+        job_id=job.id,
+        attempt_id=attempt.id,
+        steps=steps,
+        attempt_status=attempt.status.value,
+        no_charge_on_failure=template_no_charge_on_failure(session, job),
+        pool_id=attempt.pool_id,
+    )
+    _check_against_estimate(job=job, attempt=attempt, steps=steps)
+    session.commit()
+    return {"attempt_id": str(attempt.id), "recorded": len(recorded)}
+
+
+def _check_against_estimate(
+    *,
+    job: Job,
+    attempt: JobAttempt,
+    steps: list[StepUsage],
+) -> None:
+    """平台估算与调度器记账对一下（RUN-14）。
+
+    **差异超过 2% 告警**——两边口径对不上，
+    说明有一边的算法错了。
+    """
+    platform_hours = sum(
+        compute_usage(step).core_hours for step in estimate_attempt_usage(job=job, attempt=attempt)
+    )
+    sacct_hours = sum(compute_usage(step).core_hours for step in steps)
+    check_sacct_consistency(
+        platform_core_hours=platform_hours,
+        sacct_core_hours=sacct_hours,
+        alerts=LoggingAlertSink(),
+        attempt_id=attempt.id,
+    )
+
+
 @router.post("/commands/{command_id}/ack")
 def ack_command(
     command_id: uuid.UUID,
@@ -322,8 +404,37 @@ def ack_command(
 
     if payload.status == "DONE" and command.command_type == CommandType.SUBMIT:
         _mark_attempt_submitted(session, command.attempt_id, result)
+    if payload.status == "DONE" and command.command_type == CommandType.COLLECT:
+        _emit_artifact_ready(session, attempt_id=command.attempt_id)
     session.commit()
     return {"id": str(updated.id), "status": updated.status, "idempotent": False}
+
+
+def _emit_artifact_ready(session: Session, *, attempt_id: uuid.UUID | None) -> None:
+    """采集完成——发出产物就绪事件。
+
+    **解析放在 Worker 里做**（RUN-13）：解析可能很慢
+    （产物大、规则多），不能占着 API 请求的连接。
+    """
+    if attempt_id is None:
+        return
+    attempts = JobRepository(session)
+    attempt = attempts.get_attempt(attempt_id)
+    if attempt is None:
+        return
+    job = attempts.get_any(attempt.job_id)
+    if job is None:
+        return
+    OutboxRepository(session).append(
+        topic=Topic.ARTIFACT_READY,
+        aggregate_type="job",
+        aggregate_id=job.id,
+        payload={
+            "job_id": str(job.id),
+            "attempt_id": str(attempt.id),
+        },
+    )
+    logger.info("artifact_ready_emitted", job_id=str(job.id), attempt_id=str(attempt.id))
 
 
 def _mark_attempt_submitted(

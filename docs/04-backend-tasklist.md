@@ -715,6 +715,78 @@ Executor 用同一条上报通道回答。
 61. 产物检索用应用时钟与数据库时钟混用 + `ON CONFLICT` 去重用 `rowcount` 判断
     → psycopg3 返回 -1，去重永远判定为"首次消费"。已改用 `RETURNING` 判断。
 
+### B7 解析与计量：核心已完成并通过验证
+
+**解析是纯逻辑，判定才是业务**——解析器只抽指标，"算不算成功"由规则引擎说了算。
+规则由算法团队给，写在 JSON 里：模板 `spec.rules` 覆盖软件版本 `output_spec.rules`
+（同一个软件在不同课题组里可能有不同的收敛判据）。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| RUN-01 | ✅ 已验证 | `application/artifact_service.py` `check_integrity`（必需产物缺失或为空 → 判失败） |
+| RUN-02 | ✅ 已验证 | `parsers/base.py`（Parser 协议 + ParserRegistry；按 key+版本精确查找，缺版本明确报错） |
+| RUN-03 | ✅ 已验证 | `parsers/vasp/v1.py`（OUTCAR：总能 / 原子数 / 收敛标志 / 迭代次数） |
+| RUN-04 | ✅ 已验证 | `parsers/demo/v1.py`（通用 `key = value`，验证框架可复用） |
+| RUN-05 | ✅ 已验证 | `parsers/validity.py` `RuleEngine`（CONVERGED / NOT_CONVERGED / INVALID / UNKNOWN） |
+| RUN-06 | ✅ 已验证 | `result_summaries` 幂等重写（`UNIQUE(attempt_id, parser_key, parser_version)`），不新建 Attempt |
+| RUN-07 | ✅ 已验证 | `artifact_service._archive`（校验和核对通过才算归档完成，才允许清临时目录） |
+| RUN-08 | ✅ 已验证 | Executor `sacct -X` 记账采集 + `POST /api/v1/executor/attempts/{id}/usage`；去重靠唯一约束 |
+| RUN-09 | ✅ 已验证 | `application/usage_service.py` `compute_usage` / `aggregate_usage`（核时/卡时/内存 GB·小时） |
+| RUN-10 | ✅ 已验证 | `should_charge`（失败全额计入；模板标 `no_charge_on_failure` 才免，且只免失败那次） |
+| RUN-13 | ✅ 已验证 | `infrastructure/messaging/partition.py` + 发布器按分区领取（分区 advisory lock 跨实例一致） |
+| RUN-14 | ✅ 已验证 | `check_sacct_consistency`（差异 >2% 告警；平台侧无可比数据时不告警） |
+| RUN-15 | ✅ 已验证 | `application/storage_usage.py` 每日快照（排除待清理项、峰值只增不减）+ Reconciler 每日调度 |
+| RUN-16 | ✅ 已验证 | `usage_service.void_usage`（原记录置 VOID + 修正记录 + 审计，历史不被改写） |
+| API-28 | ✅ 已验证 | `routers/usage.py`（用量统计、明细、成本估算、CSV 导出） |
+| API-29 | ✅ 已验证 | `routers/admin_resources.py` 单价簿增补（仅平台管理员；已激活的价簿拒绝修改） |
+| TST-13 | ✅ 部分 | 越权检索、峰值固化、价簿作用域优先级与生效期边界已覆盖；性能压测未做 |
+| RUN-11 / RUN-12 | ⬜ 未做 | 批次汇总与序列化工作流——依赖 B6 的批次模型（DB-20） |
+
+**新增表**（迁移 `0010_results_and_audit`）：`result_summaries`（解析结果，
+`UNIQUE(attempt_id, parser_key, parser_version)`）、`audit_logs`（审计日志）。
+
+**事件接线**：Executor 的采集命令回执成功 → 平台发 `artifact.ready` 事件
+（与业务写同事务落 `outbox_events`）→ Worker 消费后解析、判定、落终态、释放预占、记计量。
+**按分区消费**：分区键 = `aggregate_type:aggregate_id`（任务 ID），一个分区一次只处理最老的一条，
+发布时再拿分区 advisory lock——同一任务的状态迁移不会并发，状态机不会看到互相矛盾的中间态。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 170 files already formatted |
+| `mypy`（strict） | Success: no issues found in 123 source files |
+| `pytest`（全量，含集成） | 441 passed |
+| `alembic downgrade 0009` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| 文档 DDL 对照 | 文档与实现一致（核对 35 张表） |
+| OpenAPI 契约 | 51 个路径，已入库 `backend/openapi.json` |
+
+**实现解析与计量时发现并修复的缺陷**
+
+62. `ResultSummaryRepository.upsert` 用 `session.get(模型, (attempt_id, parser_key, parser_version))`
+    查行 → 主键是 `id`，多列当主键查直接抛 `InvalidRequestError`，解析链路第一次跑就崩。
+    已改为按唯一约束查。
+63. VASP 总能正则要求 `energy without entropy` 单空格 → 真实 OUTCAR 写的是
+    `energy  without entropy`（双空格），永远匹配不上。已放宽为空格可变。
+64. VASP 迭代次数靠匹配 `- energy without entropy:` → 真实 OUTCAR 没有这种行，数出来恒为 0。
+    已改为数 `iteration N(` 块。
+65. 规则引擎在单位不符时仍把 `actual` 填上 → 上层把它当成"规则没过"（NOT_CONVERGED）
+    而不是"判不出来"（UNKNOWN），量纲错误会被误报成结果无效。已改为不填 `actual`。
+66. 存储快照新建行的 `peak_bytes` 还是空值 → `max(None, ...)` 抛 TypeError，
+    第一次采集就崩。已兜成 0。
+67. 模板的规则覆盖了软件版本的，但覆盖后的结果没传给判定 → 模板规则形同虚设。
+    已在收集流程里合并后再判定。
+68. 产物就绪事件只发不消费 → 任务永远停在 `COLLECTING`，预占不释放、计量不记。
+    已接上 Worker 的解析处理器。
+69. 计量只在解析成功时记 → 失败的任务不计费，资源白占。已在协调器的失败路径与收尾路径都补上兜底计量。
+70. 调度器记账与平台估算可能各记一份 → 重复计费。已加"这次尝试已有流水就跳过估算"。
+71. 一致性校验在平台侧没有可比数据时报"差异 100%" → 假警报。已加可比性判定。
+72. 存储快照每次对账都跑 → 每次都重扫一遍产物。已加"一天只采一次"的判断。
+73. `sacct` 默认输出按 step 分行 → `.batch` / `.extern` 这些调度开销被算进核时，
+    等于重复收费。已改为只取主作业行（`sacct -X` + 过滤带 `.` 的行）。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -726,16 +798,16 @@ Executor 用同一条上报通道回答。
 ## 7. 下一步
 
 B1 骨架、B2 的软件模板与资源池、任务提交与配额预占、课题组与检索，B4 的调度派发核心、
-EXE-01~16 的 Executor 客户端，以及 B5 的恢复与一致性（REC-01~12、API-12）
+EXE-01~16 的 Executor 客户端，B5 的恢复与一致性（REC-01~12、API-12），
+以及 B7 的解析与计量（RUN-01~10、RUN-13~16、API-28~29）
 均已落地并通过验证，接下来按里程碑推进：
 
-1. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
-2. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算；
-   顺带补上"只重采不重算"的通道（B5 的重试策略里 `recompute=False` 的类别目前按终态处理）。
-   `usage_records` / `price_books` 的模型已就位，本批次补采集与计价流程。
-3. **B8 管理与硬化**（API-15、OBS-01~05、SEC-01~06）——审计日志、指标看板、告警接入。
+1. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限；
+   批次模型就位后，B7 剩下的 RUN-11（批次汇总与结果打包）才能做。
+2. **B8 管理与硬化**（API-15、OBS-01~05、SEC-01~06）——审计日志查询、指标看板、告警接入。
+3. **B7 收尾**（RUN-11、RUN-12、TST-13 性能部分）——批次结果打包、序列化工作流、检索压测。
 4. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
 尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群（Executor 只在假集群上验证过）、
-未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次（API-13）与成本估算接口（API-28~29）、
-故障注入测试集与取消/完成竞争测试（TST-07~08）。
+未实现批次（API-13）与序列化工作流（RUN-11~12）、审计查询接口（API-15）、
+指标看板与告警接入（OBS-*）、故障注入测试集与取消/完成竞争测试（TST-07~08）。

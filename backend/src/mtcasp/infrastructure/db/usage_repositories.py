@@ -95,6 +95,15 @@ class UsageRecordRepository:
             stmt = stmt.where(UsageRecordModel.external_ref == external_ref)
         return self._session.execute(stmt).scalar_one_or_none() is not None
 
+    def has_any(self, *, attempt_id: uuid.UUID) -> bool:
+        """该尝试是否已经有用量流水。
+
+        **兜底计量前先问一句**——调度器记账已经记过就不能再记平台估算，
+        两份都算就是重复计费。
+        """
+        stmt = select(UsageRecordModel.id).where(UsageRecordModel.attempt_id == attempt_id).limit(1)
+        return self._session.execute(stmt).scalar_one_or_none() is not None
+
     def list_for_attempt(self, attempt_id: uuid.UUID) -> list[UsageRecord]:
         stmt = (
             select(UsageRecordModel)
@@ -201,7 +210,8 @@ class StorageUsageSnapshotRepository:
             )
             self._session.add(model)
         model.total_bytes = total_bytes
-        model.peak_bytes = max(model.peak_bytes, peak_bytes, total_bytes)
+        # 新建的行 peak_bytes 还是空的——比较前先兜成 0
+        model.peak_bytes = max(model.peak_bytes or 0, peak_bytes, total_bytes)
         model.artifact_count = artifact_count
         model.measured_at = measured_at or datetime.now(UTC)
         self._session.flush()
@@ -224,6 +234,15 @@ class StorageUsageSnapshotRepository:
         stmt = stmt.order_by(StorageUsageSnapshotModel.month, StorageUsageSnapshotModel.project_id)
         models = self._session.execute(stmt).scalars().all()
         return [_to_snapshot(model) for model in models]
+
+    def latest_measured_at(self) -> datetime | None:
+        """最近一次采集的时刻。
+
+        **一天只采一次**——快照是日粒度的，
+        每次对账都重扫一遍产物是白烧数据库。
+        """
+        stmt = select(func.max(StorageUsageSnapshotModel.measured_at))
+        return self._session.execute(stmt).scalar()
 
 
 class PriceBookRepository:

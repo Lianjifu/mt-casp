@@ -26,9 +26,16 @@ mt-casp/
 │   │       │   ├── application/  #   software.py, template.py, parser.py
 │   │       │   ├── batch/        #   batch.py, workflow.py
 │   │       │   └── artifact/     #   artifact.py, usage.py
+│   │       ├── parsers/          # 版本化解析器（纯逻辑，不碰数据库）
+│   │       │   ├── base.py       #   Parser 协议、ParserRegistry、输入输出模型
+│   │       │   ├── validity.py   #   RuleEngine：规则 JSON → 判定结果
+│   │       │   ├── vasp/v1.py, demo/v1.py
+│   │       │   └── registry.py   #   内置解析器装配
 │   │       ├── application/      # 用例层（用例 = 一个事务边界）
 │   │       │   ├── job_service.py, dispatch_service.py, batch_service.py
 │   │       │   ├── quota_service.py, artifact_service.py, usage_service.py
+│   │       │   ├── collection_service.py, completion_service.py
+│   │       │   ├── cost_service.py, storage_usage.py
 │   │       │   ├── template_service.py, tenant_service.py
 │   │       ├── infrastructure/
 │   │       │   ├── db/           # engine, session, base, repositories
@@ -1027,10 +1034,9 @@ GET    /api/v1/batches/{batch_id}/export   失败原因导出 CSV
 ```
 GET    /api/v1/quotas                       当前租户配额（生效值 + 已用 + 剩余）
 GET    /api/v1/usage?from=&to=&group_by=   用量统计（core_hours/gpu_hours/mem_gb_hours/storage_gb_days）
-GET    /api/v1/usage/summary                汇总看板数据
-GET    /api/v1/usage/export                 用量明细导出 CSV
-GET    /api/v1/costs/estimate?from=&to=    成本估算（按生效单价计算，见 §9.4）
-GET    /api/v1/storage?month=              存储占用快照（按项目）
+GET    /api/v1/usage/records?project_id=    用量流水明细（游标分页）
+GET    /api/v1/usage/cost?from=&to=        成本估算（按生效单价计算，见 §9.4）
+GET    /api/v1/usage/export                 用量明细导出 CSV（固定列，便于对账）
 ```
 
 **文件与检索**
@@ -1052,8 +1058,9 @@ GET    /api/v1/executor/commands?limit=        拉取待执行命令（长轮询
 POST   /api/v1/executor/commands/{id}/ack      命令回执
 POST   /api/v1/executor/attempts/{id}/submit   提交 Slurm 后回写 external_job_id
 POST   /api/v1/executor/attempts/{id}/status   状态上报
-POST   /api/v1/executor/attempts/{id}/logs     日志/结果回传（先传对象存储直传，再回调元数据）
+POST   /api/v1/executor/attempts/{id}/usage    调度器记账上报（sacct 核时/卡时/内存）
 POST   /api/v1/executor/artifacts/upload-url   申请预签名上传 URL
+POST   /api/v1/executor/artifacts              产物元数据回传（校验和）
 ```
 
 **Executor 认证**：每个集群一个令牌，注册集群时签发（`POST /api/v1/admin/clusters/{id}/executor-token`），
@@ -1061,7 +1068,8 @@ POST   /api/v1/executor/artifacts/upload-url   申请预签名上传 URL
 `Authorization: Bearer <token>` 与 `X-Cluster-Id`——只凭令牌无法确定是哪个集群，
 只凭集群 ID 则任何人都能冒充，两者必须匹配。
 
-**已实现**：心跳与快照、命令拉取（带租约）、命令回执。`attempts/*` 与产物回传属 B5 范围。
+**已实现**：心跳与快照、命令拉取（带租约）、命令回执、提交回写与状态上报、
+产物元数据回传、调度器记账上报。
 
 ---
 
@@ -1361,7 +1369,20 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 
 ## 8. 结果解析与科学有效性
 
-解析器注册表：`application_versions.parser_key` → `application_adapters/parsers/{key}/v{n}.py`。
+解析器注册表：`application_versions.parser_key` → `src/mtcasp/parsers/{key}/v{n}.py`。
+注册表按 `key + 版本号` 精确查找；只给 key 时取**最新版**（版本号按数字比较，
+`v10` 比 `v2` 新）。**版本缺失明确报错**——静默退回别的版本只会产出看似正常、
+实则无意义的结果。
+
+**产物就绪事件**：Executor 的采集命令回执成功 → 平台发 `artifact.ready` 事件
+（`outbox_events`，与业务写同事务）→ Worker 消费后解析。解析放在 Worker 而不是 API
+进程里——解析可能很慢（产物大、规则多），不能占着请求的连接。
+
+**按分区消费**（RUN-13）：分区键 = `aggregate_type:aggregate_id`（即任务 ID）。
+同一任务的事件进同一分区，一次只处理该分区最老的一条，别的分区并行；
+发布时再拿分区 advisory lock（键用 blake2b 派生，跨实例一致），
+别的实例看到锁被占就跳过这个分区。因此同一任务的状态迁移不会并发发生——
+状态机不会看到互相矛盾的中间态。
 
 流程（Worker）：
 
@@ -1375,6 +1396,13 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 4. 判定：CONVERGED / NOT_CONVERGED / INVALID / UNKNOWN
 5. 写 result_summaries + 归档产物
 ```
+
+**规则的来源优先级**：模板 `spec.rules` 覆盖软件版本 `output_spec.rules`——
+同一个软件在不同课题组里可能有不同的收敛判据，模板更贴近具体业务。
+
+**单位对不上判不出来**：规则要求 `eV` 而指标是 `Hartree` 时，判定结果是 `UNKNOWN`
+而不是"规则没过"——数值根本没法比。缺必需指标同样是 `UNKNOWN`：
+**没判出来不等于合法**，绝不默认放行。
 
 区分五层成功：
 
@@ -1394,15 +1422,20 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 
 ### 9.1 计算类用量（流量）
 
-- 主数据源：Slurm `sacct`（`JobID` + `State` + `AllocTRES%` + `Elapsed` + `MaxRSS`）。若集群未启用 SlurmDBD，Executor 用 `sacct -b -X` 导出并回传。
-- 去重：`usage_records UNIQUE(attempt_id, external_ref)`；`external_ref = f"{slurm_job_id}:{step}"`。
+- 主数据源：Slurm `sacct`（`JobID` + `State` + `AllocCPUS` + `AllocTRES` + `Elapsed` + `MaxRSS`）。
+  Executor 在采集命令里跑 `sacct -X -j <作业号>`（作业总量口径），
+  解析成每作业一条记账，经 `POST /api/v1/executor/attempts/{id}/usage` 回传平台。
+  **只取主作业行**——`.batch` / `.extern` 是调度开销，单独计一份等于重复收费。
+- 去重：`usage_records UNIQUE(attempt_id, external_ref)`；`external_ref` 用调度器给的作业号。
 - 公式：
   - `core_hours = AllocCPUS × ElapsedHours`
   - `gpu_hours = AllocTRES 中 gpu 数 × ElapsedHours`
   - `mem_gb_hours = MaxRSS(GB) × ElapsedHours`
 - 失败、取消、重试尝试**全额计入**（已占用资源），除非模板标记 `no_charge_on_failure`（默认不标记）。
+  免计费只对**失败的尝试**生效，成功的那次照样计。
 - 周期配额按 `usage_records.status='CHARGED'` 聚合，与 `tenant_quotas.period_start/end` 对齐。
 - 平台估算值（`source=PLATFORM_ESTIMATE`）仅在 sacct 不可得时兜底，并在管理后台标记数据质量。
+  **两份不重复记**：调度器记账已经记过的尝试，平台估算就跳过——否则等于重复计费。
 
 ### 9.2 存储用量（存量）
 
@@ -1411,13 +1444,14 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 快照表定义见 §2.7 的 `storage_usage_snapshots`。
 
 - 口径：`storage_gb_months = 期末占用字节数 ÷ 1GB`；配额按"当期峰值"判定，避免月中清理导致月末账面低于实际。
-- 计量方式：每日 02:00 由 Worker 扫描 `artifacts` 聚合（按 `retention_class` 与 `expires_at` 排除待清理项），写当日快照；月末固化该月峰值。
+- 计量方式：每日由 Reconciler 扫 `artifacts` 聚合（按 `retention_class` 与 `expires_at` 排除待清理项），写当日快照；**一天只跑一次**（快照是日粒度的，每次对账都重扫一遍产物是白烧数据库）；月末固化该月峰值。
 - 计入 `usage_records` 的对应字段：`storage_gb_days`（当日快照占用 × 1 天），使账单与用量明细在同一条流水上聚合；快照表是权威，流水是派生。
 - `tenant_quotas.max_storage_mb` 校验的是**当前实时占用**（快照表最新一期），不是周期累计。
 
 ### 9.3 一致性校验与差异修复
 
-- 每 15 分钟抽样比对平台值与 sacct，差异 >2% 告警。
+- 每次用量上报时顺带比对平台估算值与 sacct 记账，差异 >2% 告警。
+  **平台侧没有可比数据时不告警**——没起止时间就估不出核时，这时候报"差异 100%"是假警报。
 - 差异修复遵循**不可改历史、只做冲正**的原则：
   1. 定位差异区间（按 `attempt_id` 与 `external_ref`）；
   2. 标记可疑记录 `status='VOID'`（不删除）；
@@ -1431,8 +1465,9 @@ Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ─�
 单价会随时间、随租户协议变化，因此单价进独立的表并带生效期，用量与单价在查询时相乘。
 表结构见 §2.7 的 `price_books` / `price_items`。
 
-- **匹配顺序**：租户级 → 资源池级 → 全局；同级取 `effective_from` 最新且在生效期内的一本。
+- **匹配顺序**：资源池级 → 租户级 → 全局（越具体越优先）；同级取 `effective_from` 最新且在生效期内的一本。
   匹配结果与生效期一并记录到计算结果，保证同一份用量在任何时间重算都得到相同金额（价格可回溯）。
+  找不到生效中的价簿就是**没有价**——不拿 0 冒充免费。
 - **计算式**：`cost = Σ(用量 × unit_price)`，`min_charge` 在单个 job 维度生效（不足起步量按起步量计）。
 - MVP 只输出**内部成本估算**（供科研经费复盘与配额换算），不出账单、不做商业结算。
   但数据结构先立起来：后续要做结算时，只需增加账单实体与账期冻结，不需要重构用量与价格。

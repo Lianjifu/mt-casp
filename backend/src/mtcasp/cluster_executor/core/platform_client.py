@@ -169,6 +169,20 @@ class PlatformClient:
         if response.status_code != 200:
             raise PlatformError(f"状态上报失败: {response.status_code} {response.text}")
 
+    def report_usage(self, *, attempt_id: uuid.UUID, steps: list[dict[str, Any]]) -> None:
+        """上报调度器记账。
+
+        **计量的主数据源**——平台按它算核时，
+        平台自己的估算只在拿不到这份数据时兜底。
+        """
+        response = self._request(
+            "POST",
+            f"/api/v1/executor/attempts/{attempt_id}/usage",
+            json={"steps": steps},
+        )
+        if response.status_code != 200:
+            raise PlatformError(f"用量上报失败: {response.status_code} {response.text}")
+
     def request_upload_url(
         self, *, attempt_id: uuid.UUID, kind: str, filename: str
     ) -> dict[str, Any]:

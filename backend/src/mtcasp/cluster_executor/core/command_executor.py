@@ -31,10 +31,13 @@ from mtcasp.cluster_executor.adapters.sbatch_script import (
     render_sbatch_script,
 )
 from mtcasp.cluster_executor.core.collector import Collector, PlatformUploadTarget
-from mtcasp.cluster_executor.core.platform_client import PlatformClient
+from mtcasp.cluster_executor.core.platform_client import PlatformClient, PlatformError
 from mtcasp.cluster_executor.core.status_reporter import StatusReporter
 from mtcasp.cluster_executor.core.workspace import WorkspaceLayout
 from mtcasp.cluster_executor.store.local_store import LocalStore
+from mtcasp.infrastructure.observability.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class CommandError(Exception):
@@ -319,7 +322,42 @@ class CommandExecutor:
             },
             target=target,
         )
-        return {"collected": len(uploaded), "files": uploaded}
+        usage = self._report_usage(attempt_id)
+        return {"collected": len(uploaded), "files": uploaded, "usage_steps": usage}
+
+    def _report_usage(self, attempt_id: uuid.UUID) -> int:
+        """采集调度器记账并上报。
+
+        **上报失败不影响采集结果**——产物已经传上去了，
+        用量拿不到还有平台自己的估算兜底。
+        """
+        submit = self._store.get_submit(attempt_id)
+        external_job_id = submit.external_job_id if submit else None
+        if not external_job_id:
+            return 0
+        try:
+            steps = self._scheduler.collect_accounting(external_job_id)
+        except SchedulerError as exc:
+            logger.warning("executor_accounting_failed", error=str(exc))
+            return 0
+        if not steps:
+            return 0
+        payload = [
+            {
+                "external_ref": step.external_ref,
+                "cpu_cores": step.cpu_cores,
+                "gpu_count": step.gpu_count,
+                "mem_mb": step.mem_mb,
+                "duration_seconds": step.duration_seconds,
+            }
+            for step in steps
+        ]
+        try:
+            self._platform.report_usage(attempt_id=attempt_id, steps=payload)
+        except PlatformError as exc:
+            logger.warning("executor_usage_report_failed", error=str(exc))
+            return 0
+        return len(payload)
 
 
 def _sha256_of_file(path: Path) -> str:

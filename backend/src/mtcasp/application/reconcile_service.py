@@ -31,6 +31,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from mtcasp.application.usage_service import (
+    record_attempt_usage_if_missing,
+    template_no_charge_on_failure,
+)
 from mtcasp.domain.enums import (
     ActorType,
     AttemptStatus,
@@ -571,12 +575,13 @@ def _fail_attempt(
 ) -> None:
     """尝试失败——释放预占，按重试策略决定退避重试还是判死。"""
     jobs = JobRepository(session)
+    finished = attempt
     if attempt.status not in (
         AttemptStatus.FAILED,
         AttemptStatus.SUCCEEDED,
         AttemptStatus.CANCELLED,
     ):
-        jobs.update_attempt_status(
+        finished = jobs.update_attempt_status(
             attempt_id=attempt.id,
             expected_version=attempt.version,
             status=AttemptStatus.FAILED,
@@ -584,6 +589,13 @@ def _fail_attempt(
             failure_category=category.value,
             failure_detail=detail,
             finished_at=now,
+        )
+        # 失败也要计量——资源已经占用了（RUN-10）
+        record_attempt_usage_if_missing(
+            session,
+            job=job,
+            attempt=finished,
+            no_charge_on_failure=template_no_charge_on_failure(session, job),
         )
 
     ResourceReservationRepository(session).release_by_job(job.id)

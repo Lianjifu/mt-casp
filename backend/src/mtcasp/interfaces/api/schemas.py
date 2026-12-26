@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -226,6 +226,107 @@ class BatchDownloadResponse(BaseModel):
     items: list[DownloadTicket] = Field(default_factory=list)
     #: 没权限或不存在而被跳过的产物 ID
     skipped: list[uuid.UUID] = Field(default_factory=list)
+
+
+class UsageGroupResponse(BaseModel):
+    """用量分组。"""
+
+    #: 分组维度：PROJECT | JOB | MONTH
+    dimension: str
+    dimension_value: str
+    core_hours: float = 0
+    gpu_hours: float = 0
+    mem_gb_hours: float = 0
+    storage_gb_days: float = 0
+    records: int = 0
+
+
+class UsageRecordResponse(BaseModel):
+    """一条用量流水。"""
+
+    id: uuid.UUID
+    job_id: uuid.UUID
+    attempt_id: uuid.UUID
+    project_id: uuid.UUID
+    source: str
+    external_ref: str | None = None
+    cpu_cores: int = 0
+    gpu_count: int = 0
+    mem_mb: int = 0
+    duration_seconds: float = 0
+    core_hours: float = 0
+    gpu_hours: float = 0
+    mem_gb_hours: float = 0
+    storage_gb_days: float = 0
+    status: str = "CHARGED"
+    recorded_at: datetime | None = None
+
+
+class CostLineResponse(BaseModel):
+    """一条成本明细。"""
+
+    resource_type: str
+    quantity: float
+    unit: str
+    unit_price: float
+    amount: float
+    price_book_id: uuid.UUID | None = None
+
+
+class CostEstimateResponse(BaseModel):
+    """成本估算结果。"""
+
+    total: float = 0
+    currency: str = "CNY"
+    price_book_id: uuid.UUID | None = None
+    price_book_name: str = ""
+    effective_from: date | None = None
+    lines: list[CostLineResponse] = Field(default_factory=list)
+
+
+class PriceBookCreate(BaseModel):
+    """创建价簿。"""
+
+    name: str = Field(min_length=1, max_length=128)
+    scope_type: str = Field(default="GLOBAL", pattern="^(GLOBAL|TENANT|RESOURCE_POOL)$")
+    scope_id: uuid.UUID | None = None
+    currency: str = Field(default="CNY", max_length=8)
+    effective_from: date
+    effective_to: date | None = None
+
+
+class PriceBookResponse(BaseModel):
+    """价簿响应。"""
+
+    id: uuid.UUID
+    scope_type: str
+    scope_id: uuid.UUID | None = None
+    currency: str = "CNY"
+    name: str
+    effective_from: date | None = None
+    effective_to: date | None = None
+    status: str = "DRAFT"
+    items: list[PriceItemResponse] = Field(default_factory=list)
+
+
+class PriceItemCreate(BaseModel):
+    """加一条单价。"""
+
+    resource_type: str = Field(pattern="^(CPU_CORE_HOUR|GPU_HOUR|MEM_GB_HOUR|STORAGE_GB_MONTH)$")
+    unit: str = Field(min_length=1, max_length=32)
+    unit_price: float = Field(ge=0)
+    min_charge: float = Field(default=0, ge=0)
+
+
+class PriceItemResponse(BaseModel):
+    """单价响应。"""
+
+    id: uuid.UUID
+    price_book_id: uuid.UUID
+    resource_type: str
+    unit: str
+    unit_price: float
+    min_charge: float = 0
 
 
 class CapabilitiesResponse(BaseModel):
@@ -622,3 +723,23 @@ class ExecutorStatusReport(BaseModel):
     exit_code: int | None = Field(default=None)
     external_job_id: str | None = Field(default=None, max_length=128)
     detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutorUsageStep(BaseModel):
+    """调度器记账里的一步。"""
+
+    #: 去重键，形如 ``"{作业号}"``
+    external_ref: str = Field(min_length=1, max_length=128)
+    cpu_cores: int = Field(default=0, ge=0)
+    gpu_count: int = Field(default=0, ge=0)
+    mem_mb: int = Field(default=0, ge=0)
+    duration_seconds: float = Field(default=0, ge=0)
+
+
+class ExecutorUsageReport(BaseModel):
+    """用量上报。
+
+    **重复上报不重复计费**——去重靠 ``(attempt_id, external_ref)`` 唯一约束。
+    """
+
+    steps: list[ExecutorUsageStep] = Field(default_factory=list)

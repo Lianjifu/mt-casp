@@ -101,6 +101,21 @@ class SubmitRequest:
     workspace_path: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class AccountingStep:
+    """调度器记账里的一步。
+
+    ``external_ref`` 是去重键——形如 ``"{作业号}:{步骤号}"``。
+    同一段作业重复采集不会重复计费。
+    """
+
+    external_ref: str
+    cpu_cores: int = 0
+    gpu_count: int = 0
+    mem_mb: int = 0
+    duration_seconds: float = 0.0
+
+
 class SchedulerAdapter(Protocol):
     """调度器适配协议。"""
 
@@ -130,4 +145,11 @@ class SchedulerAdapter(Protocol):
 
     def available_software(self) -> tuple[str, ...]:
         """该集群已就绪的软件（module 名或镜像名）。"""
+        ...
+
+    def collect_accounting(self, external_job_id: str) -> tuple[AccountingStep, ...]:
+        """采集作业的调度器记账。
+
+        **计量的主数据源**——平台按它算核时，平台自己的估算只作兜底。
+        """
         ...

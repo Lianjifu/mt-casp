@@ -22,6 +22,7 @@ from mtcasp.application.reconcile_service import (
     reconcile_internal,
     reconcile_submissions,
 )
+from mtcasp.application.storage_usage import collect_daily_storage_snapshots
 from mtcasp.entrypoints.runner import ServiceRunner
 from mtcasp.infrastructure.db.advisory_lock import AdvisoryLock
 from mtcasp.infrastructure.db.engine import dispose_engine, get_engine, get_session_factory
@@ -80,6 +81,10 @@ def tick(alerts: AlertSink | None = None) -> ReconcileReport:
                 session_factory,
                 lambda session: reconcile_internal(session, config=config, alerts=sink, now=now),
             )
+        )
+        _run_count(
+            session_factory,
+            lambda session: collect_daily_storage_snapshots(session, reference=now),
         )
 
     logger.info(

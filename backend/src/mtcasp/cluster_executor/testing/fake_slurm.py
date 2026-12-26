@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from mtcasp.cluster_executor.adapters.base import (
+    AccountingStep,
     JobStatus,
     NodeInfo,
     QueueSnapshot,
@@ -39,6 +40,11 @@ class FakeJob:
     state: str = SchedulerJobState.PENDING
     exit_code: int | None = None
     submitted_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: 记账用的资源量
+    cpu_cores: int = 1
+    gpu_count: int = 0
+    mem_mb: int = 1024
+    duration_seconds: float = 60.0
 
 
 class FakeSlurmCluster:
@@ -84,6 +90,9 @@ class FakeSlurmCluster:
             partition=request.partition,
             state=state,
             exit_code=self.final_exit_code if self.complete_immediately else None,
+            cpu_cores=request.cpu_cores,
+            gpu_count=request.gpu_count,
+            mem_mb=request.mem_mb,
         )
         self.jobs[external_job_id] = job
         self.submitted_scripts.append(request.script)
@@ -135,6 +144,23 @@ class FakeSlurmCluster:
     def available_software(self) -> tuple[str, ...]:
         """可用软件。"""
         return self.software
+
+    def collect_accounting(self, external_job_id: str) -> tuple[AccountingStep, ...]:
+        """采集记账。只有终态作业才有记账。"""
+        job = self.jobs.get(external_job_id)
+        if job is None:
+            return ()
+        if job.state in (SchedulerJobState.PENDING, SchedulerJobState.RUNNING):
+            return ()
+        return (
+            AccountingStep(
+                external_ref=job.external_job_id,
+                cpu_cores=job.cpu_cores,
+                gpu_count=job.gpu_count,
+                mem_mb=job.mem_mb,
+                duration_seconds=job.duration_seconds,
+            ),
+        )
 
     # ---- 测试辅助 ----
 

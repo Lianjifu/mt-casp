@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
@@ -13,15 +14,23 @@ from pydantic import BaseModel, Field
 
 from mtcasp.domain.enums import ResourcePoolType
 from mtcasp.domain.errors import DuplicateError
+from mtcasp.domain.resource.usage import PriceBook, PriceBookStatus, PriceItem
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository, ResourcePoolRepository
+from mtcasp.infrastructure.db.usage_repositories import PriceBookRepository
 from mtcasp.infrastructure.security.executor_token import (
     generate_executor_token,
     hash_executor_token,
 )
 from mtcasp.interfaces.api.deps import DbSession, TenantCtx, require_capability
 from mtcasp.interfaces.api.errors import ConflictError, NotFoundError, ValidationFailedError
-from mtcasp.interfaces.api.schemas import ResourcePoolResponse
+from mtcasp.interfaces.api.schemas import (
+    PriceBookCreate,
+    PriceBookResponse,
+    PriceItemCreate,
+    PriceItemResponse,
+    ResourcePoolResponse,
+)
 from mtcasp.settings import get_settings
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -168,3 +177,118 @@ def create_resource_pool(
     except DuplicateError as exc:
         raise ConflictError(f"资源池标识已存在: {payload.slug}") from exc
     return ResourcePoolResponse.from_domain(pool)
+
+
+# ---------------------------------------------------------------------------
+# 单价簿（API-29）
+# ---------------------------------------------------------------------------
+
+
+def _price_book_response(book: PriceBook, items: Sequence[PriceItem]) -> PriceBookResponse:
+    return PriceBookResponse(
+        id=book.id,
+        scope_type=book.scope_type,
+        scope_id=book.scope_id,
+        currency=book.currency,
+        name=book.name,
+        effective_from=book.effective_from,
+        effective_to=book.effective_to,
+        status=book.status,
+        items=[
+            PriceItemResponse(
+                id=item.id,
+                price_book_id=item.price_book_id,
+                resource_type=item.resource_type,
+                unit=item.unit,
+                unit_price=float(item.unit_price),
+                min_charge=float(item.min_charge),
+            )
+            for item in items
+        ],
+    )
+
+
+@router.post("/price-books", response_model=PriceBookResponse, status_code=status.HTTP_201_CREATED)
+def create_price_book(
+    payload: PriceBookCreate,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.PRICE_MANAGE))],
+) -> PriceBookResponse:
+    """创建价簿。
+
+    **新建的价簿是草稿**——草稿可以随便改，激活后锁定。
+    """
+    if payload.scope_type != "GLOBAL" and payload.scope_id is None:
+        raise ValidationFailedError(
+            "非全局价簿必须给出作用域对象", {"scope_type": payload.scope_type}
+        )
+    book = PriceBookRepository(session).create(
+        scope_type=payload.scope_type,
+        scope_id=payload.scope_id,
+        name=payload.name,
+        currency=payload.currency,
+        effective_from=payload.effective_from,
+        effective_to=payload.effective_to,
+        status=PriceBookStatus.DRAFT,
+    )
+    return _price_book_response(book, [])
+
+
+@router.get("/price-books", response_model=list[PriceBookResponse])
+def list_price_books(
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.PRICE_MANAGE))],
+) -> list[PriceBookResponse]:
+    """列出所有价簿。"""
+    repo = PriceBookRepository(session)
+    return [_price_book_response(book, repo.list_items(book.id)) for book in repo.list_all()]
+
+
+@router.post("/price-books/{price_book_id}/items", response_model=PriceItemResponse)
+def add_price_item(
+    price_book_id: uuid.UUID,
+    payload: PriceItemCreate,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.PRICE_MANAGE))],
+) -> PriceItemResponse:
+    """给价簿加一条单价。
+
+    **已激活的价簿拒绝修改**——历史账单要对得上，改价只能新建价簿。
+    """
+    repo = PriceBookRepository(session)
+    if repo.get(price_book_id) is None:
+        raise NotFoundError("价簿不存在")
+    try:
+        item = repo.add_item(
+            price_book_id=price_book_id,
+            resource_type=payload.resource_type,
+            unit=payload.unit,
+            unit_price=payload.unit_price,
+            min_charge=payload.min_charge,
+        )
+    except ValueError as exc:
+        raise ConflictError(str(exc)) from exc
+    except DuplicateError as exc:
+        raise ConflictError(str(exc)) from exc
+    return PriceItemResponse(
+        id=item.id,
+        price_book_id=item.price_book_id,
+        resource_type=item.resource_type,
+        unit=item.unit,
+        unit_price=float(item.unit_price),
+        min_charge=float(item.min_charge),
+    )
+
+
+@router.post("/price-books/{price_book_id}/activate", response_model=PriceBookResponse)
+def activate_price_book(
+    price_book_id: uuid.UUID,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.PRICE_MANAGE))],
+) -> PriceBookResponse:
+    """激活价簿。激活后不可再改。"""
+    repo = PriceBookRepository(session)
+    if repo.get(price_book_id) is None:
+        raise NotFoundError("价簿不存在")
+    book = repo.activate(price_book_id)
+    return _price_book_response(book, repo.list_items(price_book_id))
