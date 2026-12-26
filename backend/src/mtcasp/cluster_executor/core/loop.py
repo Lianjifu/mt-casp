@@ -117,10 +117,17 @@ class ExecutorService:
         thread.start()
 
     def _send_heartbeat(self) -> None:
-        """上报心跳与资源快照。"""
+        """上报心跳与资源快照。
+
+        **快照采集失败不影响心跳**——快照是辅助信息（队列长度、可用软件），
+        采集它要跑集群命令，命令缺失或超时会抛异常。
+        若因此连心跳一起丢掉，平台会因收不到心跳把**活着的集群**标成 SUSPECT
+        并停止派发——那是误判。
+        """
+        payload: dict[str, Any] = {}
         try:
             snapshot = self._scheduler.queue_snapshot()
-            payload: dict[str, Any] = {
+            payload = {
                 "queue_length": snapshot.queue_length,
                 "queue_capacity": snapshot.queue_capacity,
                 "software_available": list(snapshot.software_available),
@@ -134,9 +141,13 @@ class ExecutorService:
                     for info in snapshot.partitions
                 ],
             }
+        except (OSError, SchedulerError) as exc:
+            logger.warning("executor_snapshot_failed", error=str(exc))
+
+        try:
             self._platform.heartbeat(status="HEALTHY", snapshot=payload)
             self._store.record_heartbeat(ok=True)
-        except (PlatformError, OSError, SchedulerError) as exc:
+        except (PlatformError, OSError) as exc:
             # 心跳线程不能死——线程一挂，平台就会因收不到心跳把集群标成 SUSPECT，
             # 而日志里只有一条异常，看不出原因。
             logger.warning("executor_heartbeat_failed", error=str(exc))
