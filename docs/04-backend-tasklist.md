@@ -862,8 +862,8 @@ Executor 用同一条上报通道回答。
 | TST-04 | ✅ 已验证 | `tests/integration/concurrency/test_no_oversell.py`：20 并发 × 10 轮，配额、资源池、乐观锁、幂等键 |
 | TST-06 | ✅ 已验证 | `tests/e2e/test_closed_loop.py`：提交 → 派发 → 执行 → 上报 → 采集 → 解析 → 计量 → 释放 |
 | TST-07 | ✅ 已验证 | `tests/e2e/faults/test_fault_injection.py`：回执丢失、断网重投、崩溃重跑、对账兜底、消息重复 |
-| SEC-06 / TST-09 | ⬜ 部分 | 跨租户读已有常驻用例；写、取消、下载、引用文件的拒绝已实现（模板与输入文件的跨租户引用做过一次性验证），未建常驻用例集 |
-| TST-10~12 | ⬜ 未做 | 性能基线、恢复演练、解析器基准 |
+| SEC-06 / TST-09 | ✅ 已验证（B9 补齐） | B8 时只做了一次性验证；B9 的 SEC-07 建成常驻用例集 `tests/security/test_cross_tenant.py`（10 条，覆盖读 / 写 / 取消 / 重试 / 下载 / 引用文件六条越权路径，统一判据 404） |
+| TST-10~12 | ⬜ 未做（待用户定夺） | 性能基线（`scripts/perf/`）、恢复演练（`scripts/dr/`）、解析器与科学基准（`tests/scientific/`）；见 §7.3「B9 明确不做」——需要专用环境与算法团队基准算例，收益低于成本 |
 
 **新增表**（迁移 `0012_workflows`）：`workflow_runs`、`workflow_steps`
 （`UNIQUE (run_id, step_index)`——同一步骤只登记一次）、`jobs.workflow_step_id`。
