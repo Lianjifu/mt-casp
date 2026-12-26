@@ -54,7 +54,12 @@ class PlatformClient:
         self._cluster_id = cluster_id
         self._token = token
         self._owns_client = client is None
-        self._client = client or httpx.Client(base_url=self._base_url, timeout=timeout_seconds)
+        # **不读系统代理**——Executor 与平台控制面之间是集群内网通信，
+        # 走本机的 HTTP 代理（macOS 的系统代理设置会被 httpx 自动读取）
+        # 会让请求被代理吞掉，返回 503 之类的错误。
+        self._client = client or httpx.Client(
+            base_url=self._base_url, timeout=timeout_seconds, trust_env=False
+        )
 
     def _headers(self) -> dict[str, str]:
         """认证头。**每个请求都带**——不依赖客户端级别的默认头。"""
@@ -216,7 +221,8 @@ class PlatformClient:
         """
         if url.startswith("http://") or url.startswith("https://"):
             try:
-                with httpx.Client(timeout=300.0) as direct:
+                # 直传同样不走系统代理——见 __init__ 的说明
+                with httpx.Client(timeout=300.0, trust_env=False) as direct:
                     response = direct.put(url, content=content)
             except httpx.HTTPError as exc:
                 raise PlatformError(f"上传失败: {exc}") from exc

@@ -172,7 +172,25 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
                 "required": ["input"],
                 "additionalProperties": False,
             },
-            output_spec={"artifacts": ["result.txt"]},
+            output_spec={
+                "artifacts": ["result.txt"],
+                # 科学有效性规则——**没配规则只能判出 UNKNOWN**，
+                # 五层成功判定里的第三层过不去，任务不算成功
+                "rules": {
+                    "required": ["energy_per_atom"],
+                    "rules": [
+                        {
+                            "metric": "energy_per_atom",
+                            "op": "<",
+                            "value": 0.0,
+                            "unit": "eV",
+                        },
+                    ],
+                },
+            },
+            # 解析器——**没配它任务跑完也判不出成功**，
+            # 会被记成「软件版本未配置解析器」
+            parser_key="demo",
         )
 
     templates = TemplateRepository(session)
@@ -188,6 +206,9 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
                     "additionalProperties": False,
                 },
                 "defaults": {"steps": 100},
+                # 可执行入口——**没有它 Executor 渲染不出 sbatch 脚本**，
+                # 任务会停在 PREPARING 然后 SUBMIT 失败
+                "entry_arguments": ["/opt/demo/run.sh"],
             },
             resource_policy={"cpu_cores": {"min": 1, "max": 16}},
             tenant_id=tenant_id,

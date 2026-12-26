@@ -63,7 +63,7 @@ def download_to(
     try:
         with contextlib.ExitStack() as stack:
             http = client or stack.enter_context(
-                httpx.Client(timeout=timeout_seconds, follow_redirects=True)
+                httpx.Client(timeout=timeout_seconds, follow_redirects=True, trust_env=False)
             )
             response = stack.enter_context(http.stream("GET", url))
             if response.status_code in (401, 403):
