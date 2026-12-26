@@ -4,6 +4,7 @@
 需要多实例横向扩容时切换 ``RabbitMQEventBus``（可选依赖 ``mtcasp[mq]``）。
 
 语义：**至少一次投递**。消息只用于唤醒消费者，任务状态的唯一事实来源始终是数据库。
+消费端必须自己去重（见 ``consumer.py``）——投递重复是常态，不是异常。
 """
 
 from __future__ import annotations
@@ -77,7 +78,10 @@ class EventBus(Protocol):
 class InMemoryEventBus:
     """进程内消息总线：单实例部署的默认实现。
 
-    订阅是进程内直接回调，发布时同步调用；消费者异常不会影响发布方。
+    订阅是进程内直接回调，发布时同步调用。
+    **处理器的异常会抛回发布方**——发件箱发布器据此判定"没发布成功"，
+    事件留在队列里重试；处理器不抛，发布方就把事件标记成已发布。
+    抛之前仍会把所有处理器都跑一遍，避免一个订阅者坏了挡住其它订阅者。
     """
 
     def __init__(self) -> None:
@@ -91,12 +95,17 @@ class InMemoryEventBus:
             raise RuntimeError("消息总线已关闭")
         with self._lock:
             handlers = list(self._handlers.get(message.topic, ()))
+        failure: Exception | None = None
         for handler in handlers:
             try:
                 handler(message)
-            except Exception:
+            except Exception as exc:
                 logger.exception("消息处理失败", topic=message.topic, event_id=message.event_id)
+                if failure is None:
+                    failure = exc
         self._queue.put(message)
+        if failure is not None:
+            raise failure
 
     def subscribe(self, topic: str, handler: Handler) -> None:
         with self._lock:

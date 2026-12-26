@@ -50,7 +50,22 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     ok         INTEGER NOT NULL,
     detail     TEXT
 );
+
+-- 跟踪中的作业：Executor 定期把这些作业的状态推给平台。
+-- 平台不主动连集群（ADR-1），对账靠这份推送。
+CREATE TABLE IF NOT EXISTS tracked_attempts (
+    attempt_id       TEXT PRIMARY KEY,
+    external_job_id  TEXT,
+    submitted_at     TEXT NOT NULL,
+    last_state       TEXT,
+    last_reported_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_tracked_attempts_last_state
+    ON tracked_attempts (last_state);
 """
+
+#: 终态——到了这里就不用再跟踪了
+TERMINAL_STATES = frozenset({"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "MISSING"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +84,17 @@ class SubmitRecord:
     def needs_lookup(self) -> bool:
         """是否需要反查——提交了但回执还没确认。"""
         return not self.confirmed
+
+
+@dataclass(frozen=True, slots=True)
+class TrackedAttempt:
+    """一个跟踪中的作业。"""
+
+    attempt_id: uuid.UUID
+    external_job_id: str | None
+    submitted_at: datetime
+    last_state: str | None = None
+    last_reported_at: datetime | None = None
 
 
 class LocalStore:
@@ -201,6 +227,94 @@ class LocalStore:
             for row in rows
         ]
         return [record for record in records if record.submitted_at.timestamp() <= cutoff]
+
+    # ---- 作业状态跟踪 ----
+
+    def track_attempt(
+        self,
+        *,
+        attempt_id: uuid.UUID,
+        external_job_id: str | None,
+        submitted_at: datetime | None = None,
+    ) -> None:
+        """登记一个需要跟踪状态的作业。
+
+        已登记的只更新作业号——**不要覆盖已上报的状态**，
+        否则每次重新跟踪都会让平台以为状态又变了。
+        """
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tracked_attempts
+                    (attempt_id, external_job_id, submitted_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(attempt_id) DO UPDATE SET
+                    external_job_id = COALESCE(
+                        excluded.external_job_id, tracked_attempts.external_job_id
+                    )
+                """,
+                (
+                    str(attempt_id),
+                    external_job_id,
+                    (submitted_at or datetime.now(UTC)).isoformat(),
+                ),
+            )
+
+    def pending_tracking(self) -> list[TrackedAttempt]:
+        """还没到终态、需要继续上报状态的作业。"""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM tracked_attempts
+                 WHERE last_state IS NULL OR last_state NOT IN (?, ?, ?, ?, ?)
+                 ORDER BY submitted_at
+                """,
+                tuple(sorted(TERMINAL_STATES)),
+            ).fetchall()
+        return [
+            TrackedAttempt(
+                attempt_id=uuid.UUID(row["attempt_id"]),
+                external_job_id=row["external_job_id"],
+                submitted_at=datetime.fromisoformat(row["submitted_at"]),
+                last_state=row["last_state"],
+                last_reported_at=(
+                    datetime.fromisoformat(row["last_reported_at"])
+                    if row["last_reported_at"]
+                    else None
+                ),
+            )
+            for row in rows
+        ]
+
+    def get_tracked(self, attempt_id: uuid.UUID) -> TrackedAttempt | None:
+        """取一个跟踪记录。"""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM tracked_attempts WHERE attempt_id = ?", (str(attempt_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return TrackedAttempt(
+            attempt_id=uuid.UUID(row["attempt_id"]),
+            external_job_id=row["external_job_id"],
+            submitted_at=datetime.fromisoformat(row["submitted_at"]),
+            last_state=row["last_state"],
+            last_reported_at=(
+                datetime.fromisoformat(row["last_reported_at"]) if row["last_reported_at"] else None
+            ),
+        )
+
+    def mark_reported(self, *, attempt_id: uuid.UUID, state: str) -> None:
+        """记下已上报的状态。"""
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE tracked_attempts
+                   SET last_state = ?, last_reported_at = ?
+                 WHERE attempt_id = ?
+                """,
+                (state, datetime.now(UTC).isoformat(), str(attempt_id)),
+            )
 
     # ---- 命令幂等 ----
 

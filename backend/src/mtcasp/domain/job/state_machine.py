@@ -19,6 +19,9 @@ class InvalidTransitionError(Exception):
 
 
 #: 终态：不可再迁移（RETRY_WAIT 例外，可退回 QUEUED 重新排队）
+#:
+#: ``FAILED`` 也能被**用户显式重试**拉回 ``RETRY_WAIT``——
+#: 自动流程不会碰它，只有 ``POST /jobs/{id}/retry`` 会。
 TERMINAL_JOB_STATUSES: frozenset[JobStatus] = frozenset(
     {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.REJECTED}
 )
@@ -58,21 +61,45 @@ TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
             JobStatus.RETRY_WAIT,
             JobStatus.FAILED,
             JobStatus.CANCELLED,
+            # 提交回执还没回来就要取消——Executor 可能已经提交了，
+            # 得先发取消命令，不能直接判死。
+            JobStatus.CANCELLING,
         }
     ),
     JobStatus.SUBMITTED: frozenset(
-        {JobStatus.RUNNING, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.COLLECTING}
+        {
+            JobStatus.RUNNING,
+            JobStatus.FAILED,
+            JobStatus.CANCELLED,
+            JobStatus.COLLECTING,
+            # 失败但还有重试额度——进退避队列而不是直接判死
+            JobStatus.RETRY_WAIT,
+            JobStatus.CANCELLING,
+        }
     ),
     JobStatus.RUNNING: frozenset(
-        {JobStatus.COLLECTING, JobStatus.FAILED, JobStatus.CANCELLING, JobStatus.CANCELLED}
+        {
+            JobStatus.COLLECTING,
+            JobStatus.FAILED,
+            JobStatus.CANCELLING,
+            JobStatus.CANCELLED,
+            # 失败但还有重试额度——进退避队列而不是直接判死
+            JobStatus.RETRY_WAIT,
+        }
     ),
     JobStatus.COLLECTING: frozenset(
-        {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.RETRY_WAIT, JobStatus.CANCELLED}
+        {
+            JobStatus.SUCCEEDED,
+            JobStatus.FAILED,
+            JobStatus.RETRY_WAIT,
+            JobStatus.CANCELLED,
+            JobStatus.CANCELLING,
+        }
     ),
     JobStatus.CANCELLING: frozenset({JobStatus.CANCELLED, JobStatus.SUCCEEDED, JobStatus.FAILED}),
     JobStatus.RETRY_WAIT: frozenset({JobStatus.QUEUED, JobStatus.CANCELLED, JobStatus.FAILED}),
     JobStatus.SUCCEEDED: frozenset(),
-    JobStatus.FAILED: frozenset(),
+    JobStatus.FAILED: frozenset({JobStatus.RETRY_WAIT}),
     JobStatus.CANCELLED: frozenset(),
     JobStatus.REJECTED: frozenset(),
 }

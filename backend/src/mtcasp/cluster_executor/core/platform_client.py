@@ -144,6 +144,31 @@ class PlatformClient:
         if response.status_code != 200:
             raise PlatformError(f"提交回写失败: {response.status_code} {response.text}")
 
+    def report_attempt_status(
+        self,
+        *,
+        attempt_id: uuid.UUID,
+        state: str,
+        exit_code: int | None = None,
+        external_job_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """上报作业状态。
+
+        **平台不主动连集群**（ADR-1）——对账的数据靠这份推送。
+        重复上报是幂等的：平台只追加记录，不在这里改状态。
+        """
+        payload: dict[str, Any] = {"state": state, "detail": detail or {}}
+        if exit_code is not None:
+            payload["exit_code"] = exit_code
+        if external_job_id:
+            payload["external_job_id"] = external_job_id
+        response = self._request(
+            "POST", f"/api/v1/executor/attempts/{attempt_id}/status", json=payload
+        )
+        if response.status_code != 200:
+            raise PlatformError(f"状态上报失败: {response.status_code} {response.text}")
+
     def request_upload_url(
         self, *, attempt_id: uuid.UUID, kind: str, filename: str
     ) -> dict[str, Any]:

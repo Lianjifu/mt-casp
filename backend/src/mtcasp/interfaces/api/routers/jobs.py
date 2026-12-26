@@ -15,6 +15,7 @@ from mtcasp.application.job_service import (
     JobInput,
     SubmitJobCommand,
     cancel_job,
+    retry_job,
     submit_job,
 )
 from mtcasp.domain.enums import JobStatus
@@ -145,6 +146,27 @@ def cancel(
     等 Executor 确认底层作业终止后再落终态。
     """
     job = cancel_job(
+        session,
+        tenant_id=ctx.tenant_id,
+        job_id=job_id,
+        actor_id=ctx.user_id,
+    )
+    return JobResponse.from_domain(job)
+
+
+@router.post("/{job_id}/retry", response_model=JobResponse)
+def retry(
+    job_id: uuid.UUID,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.JOB_RETRY))],
+) -> JobResponse:
+    """重试失败的任务。
+
+    **历史保留**——新一次执行由调度器创建新的 Attempt，
+    之前的尝试、事件与计量记录都留着。
+    任务先回到 ``RETRY_WAIT``，再由调度器走正常排队流程。
+    """
+    job = retry_job(
         session,
         tenant_id=ctx.tenant_id,
         job_id=job_id,

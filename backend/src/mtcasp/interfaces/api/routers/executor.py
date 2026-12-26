@@ -18,6 +18,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
+from mtcasp.application.reconcile_service import record_attempt_status
 from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.executor.entities import CommandType
 from mtcasp.infrastructure.db.artifact_repositories import ArtifactRepository
@@ -44,6 +45,7 @@ from mtcasp.interfaces.api.schemas import (
     ExecutorCommandResponse,
     ExecutorHeartbeatRequest,
     ExecutorHeartbeatResponse,
+    ExecutorStatusReport,
     ExecutorSubmitReport,
     ExecutorUploadRequest,
 )
@@ -257,6 +259,39 @@ def report_submit(
         "external_job_id": payload.external_job_id,
         "receipt_recovered": payload.receipt_recovered,
     }
+
+
+@router.post("/attempts/{attempt_id}/status")
+def report_status(
+    attempt_id: uuid.UUID,
+    payload: ExecutorStatusReport,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """上报作业状态。
+
+    **平台 ↔ Slurm 对账的数据来源**——平台不主动连集群，
+    Executor 把调度器上的状态推上来，平台存下来交给协调器比对。
+
+    这里只记录不推进任务状态：状态推进由协调器统一做，
+    "谁改了任务状态"只能有一个答案。
+    """
+    attempt = JobRepository(session).get_attempt(attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+    if attempt.cluster_id is not None and attempt.cluster_id != cluster_id:
+        raise NotFoundError("执行尝试不存在")
+
+    record_attempt_status(
+        session,
+        attempt_id=attempt_id,
+        state=payload.state,
+        exit_code=payload.exit_code,
+        external_job_id=payload.external_job_id,
+        detail=payload.detail,
+    )
+    session.commit()
+    return {"attempt_id": str(attempt_id), "state": payload.state}
 
 
 @router.post("/commands/{command_id}/ack")

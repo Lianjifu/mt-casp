@@ -31,6 +31,7 @@ class Capability(StrEnum):
     JOB_READ = "job.read"
     JOB_SUBMIT = "job.submit"
     JOB_CANCEL = "job.cancel"
+    JOB_RETRY = "job.retry"
     BATCH_CREATE = "batch.create"
     FILE_READ = "file.read"
     FILE_WRITE = "file.write"
@@ -59,6 +60,7 @@ _RESEARCHER: frozenset[Capability] = frozenset(
         Capability.JOB_READ,
         Capability.JOB_SUBMIT,
         Capability.JOB_CANCEL,
+        Capability.JOB_RETRY,
         Capability.BATCH_CREATE,
         Capability.FILE_READ,
         Capability.FILE_WRITE,

@@ -77,8 +77,42 @@ class JobAttempt:
     finished_at: datetime | None = None
     workspace_path: str | None = None
     submit_receipt: dict[str, Any] = field(default_factory=dict)
+    #: 采集命令重发次数。卡在 ``COLLECTING`` 的任务靠它限次重发。
+    collect_retries: int = 0
+    #: 最近一次请求 Executor 同步该尝试的时刻。非空表示已经问过了。
+    sync_requested_at: datetime | None = None
+    #: 已经消化的状态上报时刻——协调器只处理比它更新的上报。
+    last_report_at: datetime | None = None
     version: int = 1
     created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptStatusReport:
+    """Executor 上报的一次作业状态。
+
+    这是平台眼里的"外部视角"——平台自己没连集群，
+    只能靠 Executor 推上来的这份报告判断作业到底怎么了。
+    """
+
+    id: uuid.UUID
+    attempt_id: uuid.UUID
+    state: str
+    exit_code: int | None = None
+    external_job_id: str | None = None
+    detail: dict[str, Any] = field(default_factory=dict)
+    reported_at: datetime | None = None
+
+    @property
+    def is_terminal_state(self) -> bool:
+        """是否是终态状态。"""
+        return self.state in TERMINAL_EXTERNAL_STATES
+
+
+#: 外部作业的终态——到了这里就不用再问了。
+TERMINAL_EXTERNAL_STATES: frozenset[str] = frozenset(
+    {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "MISSING"}
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -444,6 +444,14 @@ class JobAttempt(Base, TimestampMixin):
     submit_receipt: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
     )
+    #: 采集命令重发次数。卡在 ``COLLECTING`` 的任务靠它限次重发。
+    collect_retries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: 最近一次请求 Executor 同步该尝试的时刻。非空表示已经问过了。
+    sync_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: 已经消化的状态上报时刻——协调器只处理比它更新的上报。
+    last_report_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     __table_args__ = (UniqueConstraint("job_id", "attempt_number", name="uq_job_attempts_job_id"),)
@@ -661,6 +669,48 @@ class SubmitReceipt(Base):
     )
 
 
+class ConsumedEvent(Base):
+    """消息消费去重表。
+
+    消息总线是**至少一次投递**——同一条事件可能被投递多次。
+    消费端先在这里登记 ``event_id``，登记不到才处理，
+    保证重复投递的结果与投递一次一致（REC-02）。
+    """
+
+    __tablename__ = "consumed_events"
+
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(64), nullable=False)
+    consumed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class AttemptStatusReport(Base):
+    """Executor 上报的作业状态。
+
+    **平台不主动连集群**（ADR-1），所以"平台 ↔ Slurm 对账"的方向是反的：
+    Executor 拉 Slurm 状态、推给平台，平台把这份"外部视角"存下来，
+    由 Reconciler 与平台自己的状态比对（REC-04、REC-05）。
+    """
+
+    __tablename__ = "attempt_status_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    external_job_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
+    )
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -703,6 +753,12 @@ Index(
 )
 Index("ix_resource_reservations_job_id", ResourceReservation.job_id)
 Index("ix_outbox_events_status_available_at", OutboxEvent.status, OutboxEvent.available_at)
+Index("ix_consumed_events_consumed_at", ConsumedEvent.consumed_at)
+Index(
+    "ix_attempt_status_reports_attempt_reported",
+    AttemptStatusReport.attempt_id,
+    AttemptStatusReport.reported_at.desc(),
+)
 Index("ix_artifacts_job_id_kind", Artifact.job_id, Artifact.kind)
 Index(
     "ix_artifacts_tenant_project_created",

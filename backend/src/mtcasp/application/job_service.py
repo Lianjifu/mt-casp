@@ -233,6 +233,9 @@ def cancel_job(
 
     未派发的任务直接置为 ``CANCELLED``；已派发/运行中的进入 ``CANCELLING``，
     由 Executor 确认底层作业终止后再落终态（避免"取消了但作业还在跑"）。
+
+    **取消请求是持久化的**——``CANCEL`` 命令落库，Executor 长轮询取走
+    后真正去终止底层作业；命令回执到达前任务一直停在 ``CANCELLING``。
     """
     jobs = JobRepository(session)
     job = jobs.get(tenant_id, job_id)
@@ -240,6 +243,10 @@ def cancel_job(
         raise NotFoundError("任务不存在")
     if is_terminal(job.status):
         raise ConflictError(f"任务已处于终态 {job.status}，无法取消")
+    if job.status == JobStatus.CANCELLING:
+        # 取消请求已经发出，在等 Executor 确认底层作业终止——
+        # 这时候不能直接判死，否则会出现"取消了但作业还在跑"。
+        raise ConflictError("任务正在取消中，等待作业终止确认")
 
     target = (
         JobStatus.CANCELLING
@@ -273,4 +280,89 @@ def cancel_job(
         actor_id=actor_id,
         message="用户请求取消",
     )
+
+    if target == JobStatus.CANCELLING:
+        _issue_cancel_command(session, job=updated)
     return updated
+
+
+def retry_job(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    actor_id: uuid.UUID,
+) -> Job:
+    """重试失败的任务。
+
+    **历史不覆盖**——新一次执行由调度器创建新的 Attempt，
+    之前的尝试、状态事件与计量记录都留着。
+
+    任务回到 ``RETRY_WAIT``（退避到期后由调度器放回队列），
+    而不是直接跳到 ``QUEUED``——排队要走正常的调度路径，
+    配额与资源检查一步都不能少。
+    """
+    jobs = JobRepository(session)
+    job = jobs.get(tenant_id, job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+    if job.status != JobStatus.FAILED:
+        raise ConflictError(f"只有失败的任务可以重试，当前状态 {job.status}")
+
+    assert_transition(job.status, JobStatus.RETRY_WAIT)
+    now = datetime.now(UTC)
+    updated = jobs.update_status(
+        tenant_id=tenant_id,
+        job_id=job_id,
+        expected_version=job.version,
+        status=JobStatus.RETRY_WAIT,
+        next_eligible_at=now,
+        clear_error=True,
+    )
+
+    events = JobEventRepository(session)
+    seq = events.next_seq(job_id)
+    events.append(
+        job_id=job_id,
+        seq=seq,
+        to_status=JobStatus.RETRY_WAIT,
+        from_status=job.status,
+        actor_type=ActorType.USER,
+        actor_id=actor_id,
+        message="用户请求重试",
+    )
+    return updated
+
+
+def _issue_cancel_command(session: Session, *, job: Job) -> uuid.UUID | None:
+    """给已派发的任务下发取消命令。
+
+    没有任何已提交记录时不用下发——没什么可取消的。
+    """
+    from mtcasp.domain.executor.entities import CommandType
+    from mtcasp.infrastructure.db.dispatch_repositories import ExecutorCommandRepository
+
+    jobs = JobRepository(session)
+    attempts = jobs.list_attempts(job.tenant_id, job.id)
+    if not attempts:
+        return None
+    attempt = attempts[-1]
+    if attempt.cluster_id is None or not attempt.external_job_id:
+        return None
+
+    commands = ExecutorCommandRepository(session)
+    if commands.exists_pending(attempt_id=attempt.id, command_type=CommandType.CANCEL):
+        return None
+
+    command = commands.append(
+        cluster_id=attempt.cluster_id,
+        command_type=CommandType.CANCEL,
+        attempt_id=attempt.id,
+        job_id=job.id,
+        payload={
+            "attempt_id": str(attempt.id),
+            "job_id": str(job.id),
+            "external_job_id": attempt.external_job_id,
+        },
+    )
+    return command.id

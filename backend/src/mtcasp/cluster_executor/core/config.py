@@ -43,6 +43,8 @@ class ExecutorConfig:
     lease_seconds: int
     #: 提交回执丢失时反查 Slurm 的超时阈值（秒）
     receipt_lookup_timeout_seconds: int
+    #: 作业状态上报间隔（秒）。平台靠它做对账。
+    status_report_seconds: int = 30
 
     @property
     def workspace_path(self) -> Path:
@@ -75,6 +77,7 @@ class Settings(BaseSettings):
     sinfo_command: str = "sinfo"
     lease_seconds: int = 120
     receipt_lookup_timeout_seconds: int = 300
+    status_report_seconds: int = 30
 
     @field_validator("platform_url")
     @classmethod
@@ -108,4 +111,5 @@ class Settings(BaseSettings):
             sinfo_command=self.sinfo_command,
             lease_seconds=self.lease_seconds,
             receipt_lookup_timeout_seconds=self.receipt_lookup_timeout_seconds,
+            status_report_seconds=self.status_report_seconds,
         )

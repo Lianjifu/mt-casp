@@ -43,6 +43,14 @@ class UploadTarget(Protocol):
         ...
 
 
+#: 目录名 → 平台产物类型。平台只认这几类，名字对不上会被拒。
+ARTIFACT_KINDS: dict[str, str] = {
+    "output": "OUTPUT",
+    "logs": "LOG",
+    "checkpoint": "CHECKPOINT",
+}
+
+
 class PlatformUploadTarget:
     """通过平台申请预签名 URL 再直传。"""
 
@@ -84,14 +92,15 @@ class Collector:
             directory = Path(directory)
             if not directory.is_dir():
                 continue
+            artifact_kind = ARTIFACT_KINDS.get(kind, kind.upper())
             for path in sorted(directory.rglob("*")):
                 if not path.is_file():
                     continue
                 content = path.read_bytes()
                 checksum = hashlib.sha256(content).hexdigest()
-                object_key = target.upload(kind=kind, filename=path.name, content=content)
+                object_key = target.upload(kind=artifact_kind, filename=path.name, content=content)
                 metadata = {
-                    "kind": kind,
+                    "kind": artifact_kind,
                     "filename": path.name,
                     "object_key": object_key,
                     "size_bytes": len(content),

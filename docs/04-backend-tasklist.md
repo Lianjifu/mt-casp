@@ -455,7 +455,7 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | DB-11 | ✅ 已验证 | `ResourceReservationRepository.usage_snapshot` / `active_job_count` |
 | API-10 | ✅ 已验证 | `routers/jobs.py` `POST /api/v1/jobs`（202 + Job ID + `idempotent_replay`） |
 | API-11 | ✅ 已验证 | `GET /api/v1/jobs`、`GET /api/v1/jobs/{id}`、`GET /api/v1/jobs/{id}/events`（游标分页） |
-| API-12（取消） | ✅ 部分 | `POST /api/v1/jobs/{id}/cancel`；重试（新 Attempt）未做 |
+| API-12（取消） | ✅ 已验证 | `POST /api/v1/jobs/{id}/cancel`；重试见 B5（`POST /api/v1/jobs/{id}/retry`） |
 | API-14 | ✅ 部分 | `GET /api/v1/quotas`；用量导出未做 |
 | SCH-04（预占原子性） | ✅ 部分 | `reserve_resources` 锁配额行 → 聚合 → 判定 → 写预占，同一事务 |
 
@@ -498,8 +498,8 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | SCH-13 | ✅ 已验证 | `settings.py` 调度参数（周期、批量、权重、退避、借用比例） |
 | API-16 | ✅ 部分 | `routers/executor.py` 命令拉取（长轮询 + 租约）与回执 |
 | API-17 | ✅ 部分 | `routers/executor.py` 心跳与资源快照；产物回传未做 |
-| REC-04 | ⏳ 未开始 | 平台 ↔ Executor 对账（属 B5） |
-| EXE-01~15 | ⏳ 未开始 | Cluster Executor 客户端与 Slurm 接入 |
+| REC-04 | ✅ 已验证 | 平台 ↔ Executor 对账（见 B5） |
+| EXE-01~16 | ✅ 已验证 | Cluster Executor 客户端与 Slurm 接入（见 B4 EXE 小节） |
 
 **新增表**（迁移 `0005_dispatch_and_commands`）：`dispatch_records`、
 `executor_commands`、`submit_receipts`；`clusters.executor_token_hash`、
@@ -592,6 +592,74 @@ Executor 与控制面同仓同包（`src/mtcasp/cluster_executor/`），
 45. `httpx.ConnectError` 不是 `OSError` → 连接被拒时直接抛到调用方，长轮询循环被打断。
     已把传输错误统一翻译成 `PlatformError`，调用方只区分"这轮没连上"。
 
+### B5 恢复与一致性：已完成并通过验证
+
+**对账方向反转**（ADR-8）：ADR-1 定了平台不主动连集群，所以"平台问作业怎么了"
+只能由 Executor 推——Executor 定期把跟踪中的作业状态推给平台
+（`POST /api/v1/executor/attempts/{id}/status`），平台落在 `attempt_status_reports`，
+由 Reconciler 与平台自己的状态比对；平台需要主动问时下发 `SYNC` 命令，
+Executor 用同一条上报通道回答。
+
+| 任务 | 状态 | 产物 |
+| --- | --- | --- |
+| REC-01 | ✅ 已验证 | `infrastructure/messaging/outbox.py`（扫描 + 发布 + 指数退避重试；领取与发布分两个事务） |
+| REC-02 | ✅ 已验证 | `infrastructure/messaging/consumer.py` + `consumed_events` 去重表（登记与处理同事务） |
+| REC-03 | ✅ 已验证 | `entrypoints/reconciler.py` + `infrastructure/db/advisory_lock.py`（PG advisory lock 单活） |
+| REC-04 | ✅ 已验证 | `application/reconcile_service.py` `reconcile_submissions` + `reconcile_attempt_reports`（提交确认 / 作业消失） |
+| REC-05 | ✅ 已验证 | 同上（Slurm 状态推进 + 失败归类） |
+| REC-06 | ✅ 已验证 | `reconcile_internal`（预占泄漏回收）+ Worker 侧终态释放 |
+| REC-07 | ✅ 已验证 | `application/job_service.py` `cancel_job`（落 `CANCEL` 命令）+ Executor `_handle_cancel` |
+| REC-08 | ✅ 已验证 | `reconcile_clusters`（心跳超时 → SUSPECT，硬过滤自动暂停派发） |
+| REC-09 | ✅ 已验证 | `reconcile_internal`（COLLECTING 超时重发，最多 3 次，超限判失败） |
+| REC-10 | ✅ 已验证 | `reconcile_internal`（状态与事件流不一致 → 以事件流为准修正 + 告警） |
+| REC-11 | ✅ 已验证 | `reconcile_attempt_reports` 只认 Executor 明确回答的"没有"，失联不判失败 |
+| REC-12 | ✅ 已验证 | `infrastructure/observability/alerts.py`（告警出口与告警码）+ Outbox 积压检测 |
+| API-12（重试） | ✅ 已验证 | `POST /api/v1/jobs/{id}/retry`（新 Attempt 保留历史） |
+| EXE-16 | ✅ 已验证 | `cluster_executor/core/status_reporter.py`（状态上报 + `SYNC`/`COLLECT` 命令处理） |
+
+**新增表**（迁移 `0007_recovery`）：`consumed_events`（消费去重）、
+`attempt_status_reports`（Executor 状态上报）；
+`job_attempts` 新增 `collect_retries`、`sync_requested_at`、`last_report_at`。
+
+**重试策略**（`domain/job/retry_policy.py`，纯函数）：失败类别决定要不要重试、退避多久；
+策略配置在 `application_versions.runtime_env.retry_policy`，模板的 `spec.retry_policy` 可覆盖。
+退避为 `base × 2^(n-1)`，封顶 5 分钟。
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 144 files already formatted |
+| `mypy`（strict） | Success: no issues found in 99 source files |
+| `pytest`（全量，含集成） | 342 passed |
+| `alembic downgrade 0006` → `upgrade head` | 往返成功（表与列都验证过） |
+| `alembic check` | No new upgrade operations detected |
+| OpenAPI 契约 | 34 个路径，已入库 `backend/openapi.json` |
+
+**实现恢复与一致性时发现并修复的缺陷**
+
+46. `cancel_job` 对已派发任务下发 CANCEL 命令前不检查命令是否已存在 → 重复取消会排多条命令。
+    已加 `ExecutorCommandRepository.exists_pending`。
+47. `cancel_job` 对 `CANCELLING` 状态的任务再次取消 → 目标状态算成 `CANCELLED`，
+    本地直接判死而底层作业还在跑。已改为拒绝并返回 409。
+48. 状态机缺 `DISPATCHING/SUBMITTED/COLLECTING → CANCELLING` → 取消这些状态的任务直接抛
+    `InvalidTransitionError`（500）。已补齐迁移。
+49. 状态机缺 `SUBMITTED/RUNNING → RETRY_WAIT` → 失败但还有重试额度时无法退避重试，
+    只能直接判死。已补齐。
+50. `FAILED → RETRY_WAIT` 缺失 → 用户显式重试没有合法路径。已补齐（自动流程不会碰它）。
+51. 采集器的目录名（`output`/`logs`/`checkpoint`）直接当产物类型上报 → 平台
+    `ArtifactKind` 校验拒绝，产物回传必然失败。已加 `ARTIFACT_KINDS` 映射。
+52. Outbox 发布器用应用时钟比对 `available_at` → 刚写进去的事件被判成"还没到时间"，
+    第一轮发布扫描不到。已改用数据库时钟。
+53. `ON CONFLICT DO NOTHING` 的插入用 `rowcount` 判断是否插入 → psycopg3 返回 -1，
+    去重永远判定为"首次消费"，重复投递会重复处理。已改用 `RETURNING` 判断。
+54. 状态上报的"消化水位"在失败路径上没有前移 → 同一条失败上报会被反复处理，
+    重复释放预占会把重试后新 attempt 的预占也释放掉。已改为**先消费再处理**
+    （处理失败时事务整体回滚，水位不落库，上报还能重投）。
+55. 任务状态与事件流不一致时无法修正 → 修正目标状态未必能从当前状态合法迁移，
+    走 `update_status` 会被状态机拦下。已补 `JobRepository.force_status`（只给一致性修复用）。
+
 ### 已按简化取向调整的项
 
 - INF-07 部署简化为单实例：Postgres + 四进程（同镜像单副本），无 RabbitMQ/MinIO。
@@ -602,16 +670,17 @@ Executor 与控制面同仓同包（`src/mtcasp/cluster_executor/`），
 
 ## 7. 下一步
 
-B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，B4 的调度派发核心，
-以及 EXE-01~15 的 Executor 客户端均已落地并通过验证，接下来按里程碑推进：
+B1 骨架、B2 的软件模板与资源池、任务提交与配额预占，B4 的调度派发核心、
+EXE-01~16 的 Executor 客户端，以及 B5 的恢复与一致性（REC-01~12、API-12）均已落地并通过验证，
+接下来按里程碑推进：
 
-1. **B5 恢复与一致性**（REC-01~12）——Outbox 发布器、平台 ↔ Executor 对账（提交确认、作业消失）、
-   预占泄漏回收、状态事件流一致性校验、卡死任务检测。
-2. **B2 剩余**（DB-14、DB-16、DB-19、DB-21、DB-23~24、API-25~27）——产物检索索引（GIN / pg_trgm）、
+1. **B2 剩余**（DB-14、DB-16、DB-19、DB-21、DB-23~24、API-25~27）——产物检索索引（GIN / pg_trgm）、
    存储快照表、单价簿、科研数据检索。
-3. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
-4. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算。
-5. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
+2. **B6 配额与批次**（SCH-07~13、DB-20、API-13）——批次分片与三重上限。
+3. **B7 解析与计量**（RUN-01~16）——结果解析器注册表、五层科学有效性判定、计量与成本估算；
+   顺带补上"只重采不重算"的通道（B5 的重试策略里 `recompute=False` 的类别目前按终态处理）。
+4. **第 0 周契约冻结**——在写业务接口前先冻结 OpenAPI 骨架，前端可据此并行开工。
 
 尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群（Executor 只在假集群上验证过）、
-未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次与重试（API-13）。
+未实现解析与计量（RUN-*）、审计（DB-12/SEC-*）、批次（API-13）、
+故障注入测试集与取消/完成竞争测试（TST-07~08）。

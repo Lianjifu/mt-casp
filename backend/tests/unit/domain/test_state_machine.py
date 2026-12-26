@@ -28,9 +28,28 @@ def test_created_cannot_jump_to_running() -> None:
 
 
 def test_terminal_states_have_no_outgoing_transitions() -> None:
+    """终态不再自动迁移。
+
+    唯一的例外是 ``FAILED → RETRY_WAIT``——那是**用户显式重试**走的路，
+    自动流程不会碰它。
+    """
     for status in TERMINAL_JOB_STATUSES:
         for target in JobStatus:
+            if status == JobStatus.FAILED and target == JobStatus.RETRY_WAIT:
+                continue
             assert not can_transition(status, target), f"{status} -> {target} 不应被允许"
+
+
+def test_failed_job_can_be_retried_explicitly() -> None:
+    """失败的任务能被显式重试拉回退避队列。"""
+    assert can_transition(JobStatus.FAILED, JobStatus.RETRY_WAIT)
+    assert can_transition(JobStatus.RETRY_WAIT, JobStatus.QUEUED)
+
+
+def test_running_failure_with_retry_budget_goes_to_retry_wait() -> None:
+    """失败但还有重试额度时，不直接判死。"""
+    assert can_transition(JobStatus.RUNNING, JobStatus.RETRY_WAIT)
+    assert can_transition(JobStatus.SUBMITTED, JobStatus.RETRY_WAIT)
 
 
 def test_running_can_be_cancelled() -> None:

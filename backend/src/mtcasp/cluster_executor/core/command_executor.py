@@ -30,7 +30,9 @@ from mtcasp.cluster_executor.adapters.sbatch_script import (
     ScriptRenderError,
     render_sbatch_script,
 )
+from mtcasp.cluster_executor.core.collector import Collector, PlatformUploadTarget
 from mtcasp.cluster_executor.core.platform_client import PlatformClient
+from mtcasp.cluster_executor.core.status_reporter import StatusReporter
 from mtcasp.cluster_executor.core.workspace import WorkspaceLayout
 from mtcasp.cluster_executor.store.local_store import LocalStore
 
@@ -60,12 +62,16 @@ class CommandExecutor:
         platform: PlatformClient,
         workspace_root: str,
         receipt_lookup_timeout_seconds: int = 300,
+        status_reporter: StatusReporter | None = None,
+        collector: Collector | None = None,
     ) -> None:
         self._scheduler = scheduler
         self._store = store
         self._platform = platform
         self._workspace_root = workspace_root
         self._receipt_timeout = receipt_lookup_timeout_seconds
+        self._status_reporter = status_reporter
+        self._collector = collector
 
     def execute(self, command_id: uuid.UUID, command_type: str, payload: dict[str, Any]) -> None:
         """执行一条命令并回执。
@@ -102,6 +108,10 @@ class CommandExecutor:
             return self._handle_cancel(payload)
         if command_type == "PREPARE":
             return self._handle_prepare(payload)
+        if command_type == "SYNC":
+            return self._handle_sync(payload)
+        if command_type == "COLLECT":
+            return self._handle_collect(payload)
         raise CommandError(f"未知命令类型: {command_type}")
 
     # ---- SUBMIT ----
@@ -134,6 +144,7 @@ class CommandExecutor:
             resolved = self._scheduler.lookup_by_token(str(attempt_id))
             if resolved is not None and resolved.external_job_id:
                 self._store.confirm_submit(attempt_id, resolved.external_job_id)
+                self._track(attempt_id, resolved.external_job_id)
                 return {
                     "external_job_id": resolved.external_job_id,
                     "receipt_recovered": True,
@@ -183,10 +194,16 @@ class CommandExecutor:
                     f"提交回执丢失且反查不到作业，提交状态未知: attempt={attempt_id}"
                 )
             self._store.confirm_submit(attempt_id, resolved.external_job_id or "")
+            self._track(attempt_id, resolved.external_job_id)
             return {"external_job_id": resolved.external_job_id, "receipt_recovered": True}
 
         self._store.confirm_submit(attempt_id, record.external_job_id)
+        self._track(attempt_id, record.external_job_id)
         return {"external_job_id": record.external_job_id}
+
+    def _track(self, attempt_id: uuid.UUID, external_job_id: str | None) -> None:
+        """登记跟踪——状态上报器靠它知道要问哪些作业。"""
+        self._store.track_attempt(attempt_id=attempt_id, external_job_id=external_job_id)
 
     # ---- CANCEL ----
 
@@ -251,6 +268,58 @@ class CommandExecutor:
             )
 
         return {"prepared": prepared, "input_dir": str(layout.input_dir)}
+
+    # ---- SYNC ----
+
+    def _handle_sync(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """回答平台的问询：这个作业到底怎么了。
+
+        **必须回答**——哪怕本地根本没有这个作业的记录，
+        也要明确告诉平台"没有"，否则平台只能一直等。
+        """
+        attempt_id = _uuid(payload, "attempt_id")
+        if self._status_reporter is None:
+            raise CommandError("未配置状态上报器，无法回答同步请求")
+        probe = self._status_reporter.report_attempt(attempt_id)
+        return {
+            "state": probe.state,
+            "external_job_id": probe.external_job_id,
+            "exit_code": probe.exit_code,
+        }
+
+    # ---- COLLECT ----
+
+    def _handle_collect(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """采集结果并回传。
+
+        **幂等**——同一个 attempt 重复采集只会覆盖同名产物，
+        不会产生重复记录。
+        """
+        attempt_id = _uuid(payload, "attempt_id")
+        job_id = _uuid(payload, "job_id")
+        tenant_id = _uuid(payload, "tenant_id")
+        project_id = _uuid(payload, "project_id")
+        if self._collector is None:
+            raise CommandError("未配置采集器")
+
+        layout = WorkspaceLayout.for_attempt(
+            workspace_root=self._workspace_root,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            job_id=job_id,
+            attempt_id=attempt_id,
+        )
+        target = PlatformUploadTarget(platform=self._platform, attempt_id=attempt_id)
+        uploaded = self._collector.collect(
+            attempt_id=attempt_id,
+            layout_dirs={
+                "output": layout.output_dir,
+                "logs": layout.logs_dir,
+                "checkpoint": layout.checkpoint_dir,
+            },
+            target=target,
+        )
+        return {"collected": len(uploaded), "files": uploaded}
 
 
 def _sha256_of_file(path: Path) -> str:
@@ -349,6 +418,11 @@ def recover_pending_receipts(
         if found is None or not found.external_job_id:
             continue
         store.confirm_submit(record.attempt_id, found.external_job_id)
+        store.track_attempt(
+            attempt_id=record.attempt_id,
+            external_job_id=found.external_job_id,
+            submitted_at=record.submitted_at,
+        )
         platform.report_submit(
             attempt_id=record.attempt_id,
             external_job_id=found.external_job_id,

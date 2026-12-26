@@ -166,6 +166,21 @@ class ExecutorCommandRepository:
         model = self._session.get(ExecutorCommandModel, command_id)
         return _to_command(model) if model else None
 
+    def exists_pending(self, *, attempt_id: uuid.UUID, command_type: str) -> bool:
+        """该尝试是否已有同类型的未完成命令。
+
+        取消可以重复发起——但没必要把同一条取消指令排好几次，
+        重复命令会让 Executor 白跑一趟。
+        """
+        stmt = (
+            select(ExecutorCommandModel.id)
+            .where(ExecutorCommandModel.attempt_id == attempt_id)
+            .where(ExecutorCommandModel.command_type == command_type)
+            .where(ExecutorCommandModel.status.in_(["PENDING", "ACKED"]))
+            .limit(1)
+        )
+        return self._session.execute(stmt).scalar_one_or_none() is not None
+
     def complete(
         self, command_id: uuid.UUID, *, status: str, result: dict[str, Any] | None = None
     ) -> ExecutorCommand | None:

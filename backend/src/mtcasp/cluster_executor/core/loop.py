@@ -16,12 +16,14 @@ from types import FrameType
 from typing import Any
 
 from mtcasp.cluster_executor.adapters.base import SchedulerAdapter, SchedulerError
+from mtcasp.cluster_executor.core.collector import Collector
 from mtcasp.cluster_executor.core.command_executor import (
     CommandExecutor,
     recover_pending_receipts,
 )
 from mtcasp.cluster_executor.core.config import ExecutorConfig
 from mtcasp.cluster_executor.core.platform_client import PlatformClient, PlatformError
+from mtcasp.cluster_executor.core.status_reporter import StatusReporter
 from mtcasp.cluster_executor.store.local_store import LocalStore
 from mtcasp.infrastructure.observability.logging import get_logger
 
@@ -43,12 +45,20 @@ class ExecutorService:
         self._scheduler = scheduler
         self._store = store
         self._platform = platform
+        self._reporter = StatusReporter(
+            scheduler=scheduler,
+            store=store,
+            platform=platform,
+            missing_grace_seconds=config.receipt_lookup_timeout_seconds,
+        )
         self._executor = CommandExecutor(
             scheduler=scheduler,
             store=store,
             platform=platform,
             workspace_root=config.workspace_root,
             receipt_lookup_timeout_seconds=config.receipt_lookup_timeout_seconds,
+            status_reporter=self._reporter,
+            collector=Collector(platform=platform),
         )
         self._stop = threading.Event()
 
@@ -76,6 +86,7 @@ class ExecutorService:
         )
         self._recover_receipts()
         self._start_heartbeat()
+        self._start_status_reporter()
         self._poll_loop()
         self._platform.close()
         logger.info("executor_stopped")
@@ -130,6 +141,30 @@ class ExecutorService:
             # 而日志里只有一条异常，看不出原因。
             logger.warning("executor_heartbeat_failed", error=str(exc))
             self._store.record_heartbeat(ok=False, detail=str(exc))
+
+    def _start_status_reporter(self) -> None:
+        """启动状态上报线程。
+
+        **平台不主动连集群**（ADR-1）——对账靠这条推送，
+        线程死了平台就看不到作业的真实状态。
+        """
+
+        def report() -> None:
+            while not self._stop.is_set():
+                self._report_statuses()
+                self._stop.wait(self._config.status_report_seconds)
+
+        thread = threading.Thread(target=report, name="status-reporter", daemon=True)
+        thread.start()
+
+    def _report_statuses(self) -> None:
+        """上报一轮作业状态。"""
+        try:
+            reported = self._reporter.report_once()
+            if reported:
+                logger.info("executor_status_reported", count=reported)
+        except (PlatformError, OSError, SchedulerError) as exc:
+            logger.warning("executor_status_report_failed", error=str(exc))
 
     def _poll_loop(self) -> None:
         """长轮询主循环。"""

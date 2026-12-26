@@ -145,6 +145,9 @@ class JobRepository:
         submitted_at: datetime | None = None,
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
+        collect_retries: int | None = None,
+        sync_requested_at: datetime | None = None,
+        last_report_at: datetime | None = None,
     ) -> JobAttempt:
         """乐观锁更新尝试状态。"""
         from sqlalchemy import update
@@ -168,6 +171,12 @@ class JobRepository:
             values["started_at"] = started_at
         if finished_at is not None:
             values["finished_at"] = finished_at
+        if collect_retries is not None:
+            values["collect_retries"] = collect_retries
+        if sync_requested_at is not None:
+            values["sync_requested_at"] = sync_requested_at
+        if last_report_at is not None:
+            values["last_report_at"] = last_report_at
 
         stmt = (
             update(JobAttemptModel)
@@ -184,6 +193,53 @@ class JobRepository:
             raise NotFoundError("执行尝试不存在")
         return attempt
 
+    def touch_attempt(
+        self, *, attempt_id: uuid.UUID, expected_version: int, **values: Any
+    ) -> JobAttempt:
+        """只改尝试的附加字段，不动状态。
+
+        协调器用它推进"消化水位"这类与状态无关的记账字段——
+        状态迁移仍然只走 ``update_attempt_status``，
+        免得两套入口写出不一致的结果。
+        """
+        from sqlalchemy import update
+
+        from mtcasp.domain.errors import ConcurrentModificationError
+
+        payload = dict(values)
+        payload["version"] = expected_version + 1
+        stmt = (
+            update(JobAttemptModel)
+            .where(JobAttemptModel.id == attempt_id)
+            .where(JobAttemptModel.version == expected_version)
+            .values(**payload)
+        )
+        result = self._session.execute(stmt)
+        if cast("CursorResult[Any]", result).rowcount == 0:
+            raise ConcurrentModificationError("尝试记录已被他人修改，请重试")
+        self._session.flush()
+        attempt = self.get_attempt(attempt_id)
+        if attempt is None:
+            raise NotFoundError("执行尝试不存在")
+        return attempt
+
+    def force_status(self, *, job_id: uuid.UUID, status: JobStatus) -> None:
+        """强制修正任务状态。
+
+        **只给一致性修复用**——正常路径一律走 ``update_status``，
+        这里要绕开状态机（状态与事件流不一致时，修正的目标状态
+        未必能从当前状态合法迁移过来）。
+        """
+        from sqlalchemy import update
+
+        stmt = (
+            update(JobModel)
+            .where(JobModel.id == job_id)
+            .values(status=status.value, version=JobModel.version + 1)
+        )
+        self._session.execute(stmt)
+        self._session.flush()
+
     def update_status(
         self,
         *,
@@ -196,6 +252,8 @@ class JobRepository:
         queued_at: datetime | None = None,
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
+        next_eligible_at: datetime | None = None,
+        clear_error: bool = False,
     ) -> Job:
         """乐观锁更新状态。版本不匹配时抛 ``ConcurrentModificationError``。"""
         from sqlalchemy import update
@@ -207,12 +265,19 @@ class JobRepository:
             values["error_code"] = error_code
         if error_message is not None:
             values["error_message"] = error_message
+        if clear_error:
+            # 重试时清掉上一次失败的错误——任务重新排队了，
+            # 留着旧错误会让前端以为它还失败着。
+            values["error_code"] = None
+            values["error_message"] = None
         if queued_at is not None:
             values["queued_at"] = queued_at
         if started_at is not None:
             values["started_at"] = started_at
         if finished_at is not None:
             values["finished_at"] = finished_at
+        if next_eligible_at is not None:
+            values["next_eligible_at"] = next_eligible_at
 
         stmt = (
             update(JobModel)
@@ -633,6 +698,9 @@ def _to_attempt(model: JobAttemptModel) -> JobAttempt:
         finished_at=model.finished_at,
         workspace_path=model.workspace_path,
         submit_receipt=dict(model.submit_receipt or {}),
+        collect_retries=model.collect_retries,
+        sync_requested_at=model.sync_requested_at,
+        last_report_at=model.last_report_at,
         version=model.version,
         created_at=model.created_at,
     )

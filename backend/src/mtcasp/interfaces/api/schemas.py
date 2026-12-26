@@ -509,3 +509,18 @@ class ExecutorHeartbeatResponse(BaseModel):
     cluster_id: uuid.UUID
     status: str
     accepted_at: datetime
+
+
+class ExecutorStatusReport(BaseModel):
+    """作业状态上报。
+
+    **平台不主动连集群**（ADR-1）——Executor 拉调度器状态、推给平台，
+    平台把它与自己的状态做对账。
+    """
+
+    state: str = Field(
+        pattern="^(PENDING|RUNNING|COMPLETED|FAILED|CANCELLED|TIMEOUT|UNKNOWN|MISSING)$"
+    )
+    exit_code: int | None = Field(default=None)
+    external_job_id: str | None = Field(default=None, max_length=128)
+    detail: dict[str, Any] = Field(default_factory=dict)

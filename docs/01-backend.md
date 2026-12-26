@@ -738,8 +738,8 @@ CREATE TABLE dispatch_records (
                  │  SUBMITTED   │◄──────────────────────┤（重新排队）│
                  └──────┬───────┘                       └───────────┘
                         │ 作业开始
-                 ┌──────▼───────┐   取消请求
-                 │   RUNNING    ├──────────────► CANCELLING ──► CANCELLED (终态)
+                 ┌──────▼───────┐
+                 │   RUNNING    │
                  └──────┬───────┘
                         │ 作业结束
                  ┌──────▼───────┐
@@ -750,7 +750,13 @@ CREATE TABLE dispatch_records (
           ▼             ▼             ▼
     ┌──────────┐  ┌──────────┐  ┌──────────┐
     │ SUCCEEDED│  │  FAILED  │  │ CANCELLED│   （终态）
-    └──────────┘  └──────────┘  └──────────┘
+    └──────────┘  └────┬─────┘  └──────────┘
+                        │ 用户显式重试
+                   ┌────▼─────┐
+                   │RETRY_WAIT│ ──► QUEUED（重新排队）
+                   └──────────┘
+
+  取消请求：DISPATCHING / SUBMITTED / RUNNING / COLLECTING ──► CANCELLING ──► CANCELLED（终态）
 ```
 
 规则：
@@ -760,6 +766,11 @@ CREATE TABLE dispatch_records (
 - `jobs.version` 乐观锁：更新语句带 `WHERE id=:id AND version=:ver`，影响行数为 0 → 抛 `ConcurrentModification`，由上层重试（≤3 次）。
 - **Job 状态 ≠ Attempt 状态**：Attempt 失败时 Job 可能进入 `RETRY_WAIT`，由重试策略决定是否重新排队；达到重试上限才 `FAILED`。
 - **业务成功 ≠ 退出码 0**：`COLLECTING` 阶段必须通过解析器的科学有效性判定，才允许进入 `SUCCEEDED`。判定失败 → `FAILED(failure_category=NOT_CONVERGED)`，且**不自动重算**。
+- **`FAILED` 是终态，但可以被用户显式重试拉回 `RETRY_WAIT`**（`POST /jobs/{id}/retry`）——
+  自动流程不会碰它，只有用户主动操作会。重试会新建 Attempt，历史尝试与计量记录全部保留。
+- **取消不是一步到位的**：`DISPATCHING`/`SUBMITTED`/`RUNNING`/`COLLECTING` 收到取消请求后进入
+  `CANCELLING`，由 Executor 确认底层作业终止后才落 `CANCELLED`——
+  直接判死会出现"平台说取消了，作业还在跑"。
 
 ### 3.2 Attempt 状态
 
@@ -771,12 +782,17 @@ Attempt 与 Job 分离的目的：重试产生新 Attempt 行，旧 Attempt 保�
 
 | 失败类别 | 自动重试 | 次数 | 退避 |
 | --- | --- | --- | --- |
-| NODE_FAILURE | 是 | 2 | 指数退避 60s / 300s |
+| NODE_FAILURE | 是 | 2 | 指数退避 60s / 120s（封顶 5min） |
+| RUNTIME_ERROR / UNKNOWN | 是 | 1 | 指数退避 60s |
 | TIMEOUT | 否（仅允许用户显式重试并调整资源） | 0 | — |
 | OOM | 否（除非模板允许自动扩容且未超上限） | 0 | — |
 | INPUT_ERROR / PARAM_ERROR | 否 | 0 | — |
 | NOT_CONVERGED | 否（必须人工/算法侧调整参数） | 0 | — |
-| NETWORK / ARCHIVE | 是 | 5 | 指数退避 10s~5min（只重试归档/解析，不重算） |
+| NETWORK / ARCHIVE / PARSE | 是 | 5 | 指数退避 10s~5min（只重试归档/解析，不重算） |
+
+退避为 `base × 2^(n-1)`，封顶 5 分钟。实现是纯函数（`domain/job/retry_policy.py`），
+判定输入只有"失败类别 + 已重试次数 + 策略覆盖"，不依赖数据库与时钟。
+模板的 `spec.retry_policy` 覆盖软件版本的默认策略；`allow_auto_scale` 为真时 OOM 才允许重试。
 
 ---
 
@@ -1118,6 +1134,7 @@ module load {module_name}
 | `GET /api/v1/executor/commands` | 拉取待执行命令（带租约） |
 | `POST /api/v1/executor/commands/{id}/ack` | 命令回执 |
 | `POST /api/v1/executor/attempts/{id}/submit` | 回写提交结果（与 ACK 分开，供回执丢失后补写） |
+| `POST /api/v1/executor/attempts/{id}/status` | 上报作业状态（对账的数据来源，见 §7.1） |
 | `POST /api/v1/executor/artifacts/upload-url` | 申请预签名上传 URL |
 | `POST /api/v1/executor/artifacts` | 回传产物元数据与 sha256 |
 
@@ -1141,9 +1158,9 @@ Executor 与控制面**同仓同包**（`src/mtcasp/cluster_executor/`），
 
 ```
 cluster_executor/
-├── core/          # 配置、长轮询、命令执行、工作目录、输入准备、采集
+├── core/          # 配置、长轮询、命令执行、状态上报、工作目录、输入准备、采集
 ├── adapters/      # base.py（协议）、slurm_adapter.py、sbatch_script.py
-├── store/         # local_store.py（SQLite 提交记录）
+├── store/         # local_store.py（SQLite 提交记录与跟踪中的作业）
 └── testing/       # fake_slurm.py（假集群替身）
 ```
 
@@ -1167,28 +1184,96 @@ cluster_executor/
 | EXE-13 | ✅ | `testing/fake_slurm.py`（提交/运行/完成/失败/超时/回执丢失） |
 | EXE-14 | ✅ | `deploy/slurm/`（systemd 单元 + 安装脚本 + 健康检查） |
 | EXE-15 | ✅ | `core/command_executor.py` `recover_pending_receipts` |
+| EXE-16 | ✅ | `core/status_reporter.py`（状态上报 + `SYNC`/`COLLECT` 命令处理） |
 
 ---
 
 ## 7. Reconciler（状态协调器）
 
-周期 15s 执行三组对账：
+周期 15s 执行三组对账。**多实例下用 PostgreSQL advisory lock 保证单活**（REC-03）——
+拿不到锁的实例本轮直接跳过。
 
-**A. 平台 ↔ Executor**
-- 平台记录了 `DISPATCHING` 但 `job_attempts.external_job_id` 为空且超过阈值（如 120s）→ 询问 Executor；Executor 无记录 → 判定未提交 → 释放预占 + 重建 Attempt 或退回 QUEUED。
-- 平台为 `SUBMITTED/RUNNING`，但 Executor 心跳正常却报"无此作业" → 判定作业已消失（被外部删除/节点故障）→ 置 FAILED(failure_category=NODE_FAILURE) → 按策略重试。
+### 7.1 对账方向：Executor 推，平台比
 
-**B. 平台 ↔ Slurm（通过 Executor）**
-- 拉取 `sacct` 中该集群 recent jobs，与 `job_attempts` 比对：Slurm 已 COMPLETED 但平台仍 RUNNING → 推进到 COLLECTING 触发采集。
-- Slurm FAILED/CANCELLED/TIMEOUT → 写 `failure_category` 并触发重试策略。
+ADR-1 定了平台不主动连集群，所以"平台问作业怎么了"只能由 Executor 主动推：
 
-**C. 内部一致性**
-- `resource_reservations` 仍为 HELD/ACTIVE，但对应 Attempt 已终态 → 释放。
-- `jobs.status` 与最近 `job_events.to_status` 不一致 → 以事件流为准修正并告警。
-- 长时间停留在 `COLLECTING`（如 30min）→ 重新下发 COLLECT 命令（最多 3 次）。
-- `outbox_events` PENDING 超过 5min → 告警。
+```
+Executor ──拉 sacct/squeue──► 拿到作业状态
+        ──POST /api/v1/executor/attempts/{id}/status──► attempt_status_reports
+Reconciler ──读 attempt_status_reports──► 与 jobs.status 比对 ──► 推进状态
+```
 
-**关键原则**：集群失联 ≠ 任务失败。集群 `SUSPECT` 时暂停新派发，但保留 `RUNNING` 任务状态直到集群恢复或人工介入。
+- **常态**：Executor 每 30s 把跟踪中的作业状态推上来（`cluster_executor/core/status_reporter.py`）。
+- **平台主动问的时候**：平台下发 `SYNC` 命令，Executor 用同一条上报通道回答
+  （"没提交过"与"提交过但回执丢了"都靠这条回答区分）。
+- **上报只记录不推进状态**：状态推进统一由 Reconciler 做——"谁改了任务状态"只能有一个答案。
+
+**"查不到"要分两种**：刚提交不久查不到是正常的（作业可能还没进调度器记账，报 `UNKNOWN`）；
+等够久还查不到才是"作业没了"（报 `MISSING`）。混为一谈会把刚提交的作业误判成失败。
+
+### 7.2 A. 平台 ↔ Executor
+
+- 平台记录了 `DISPATCHING` 但 `job_attempts.external_job_id` 为空且超过阈值（120s）→
+  下发 `SYNC` 命令问一次（`job_attempts.sync_requested_at` 记录已问过，不重复问）。
+- Executor 回答 `MISSING` 且该尝试从未拿到作业号 → 判定未提交 → 释放预占，
+  尝试置 `FAILED(failure_category=RUNTIME_ERROR)`，任务按重试策略退避重试。
+- Executor 回答 `MISSING` 且该尝试已有作业号 → 作业消失（被外部删除/节点故障）→
+  置 `FAILED(failure_category=NODE_FAILURE)` → 按策略重试。
+- **只有 Executor 明确回答"没有"才判失败**——"没回答"不能当失败的证据，
+  集群失联时尤其不能（见 7.5）。
+
+### 7.3 B. 平台 ↔ Slurm（经由 Executor 上报）
+
+- Slurm 已 COMPLETED 而平台仍 SUBMITTED/RUNNING → 推进到 `COLLECTING` 并下发 `COLLECT` 命令。
+- Slurm RUNNING → 平台推进到 `RUNNING`。
+- Slurm FAILED → 写 `failure_category`（取上报明细里的值，缺省 `RUNTIME_ERROR`）并触发重试策略。
+- Slurm TIMEOUT → `failure_category=TIMEOUT`，**不自动重试**（要调资源后由用户显式重试）。
+- Slurm CANCELLED → 尝试置 `CANCELLED`；任务在 `CANCELLING` 则落 `CANCELLED`。
+
+**重试策略**（`domain/job/retry_policy.py`，纯函数）：失败类别决定要不要重试、退避多久。
+策略配置在 `application_versions.runtime_env.retry_policy`，模板的 `spec.retry_policy` 可覆盖。
+
+| 失败类别 | 默认重试次数 | 退避基数 | 重算 |
+|---|---|---|---|
+| `NODE_FAILURE` | 2 | 60s | 是 |
+| `RUNTIME_ERROR` / `UNKNOWN` | 1 | 60s | 是 |
+| `NETWORK` / `ARCHIVE` / `PARSE` | 5 | 10s | **否**（只重试采集/解析） |
+| `INPUT_ERROR` / `PARAM_ERROR` / `TIMEOUT` / `OOM` / `NOT_CONVERGED` | 0 | — | — |
+| `CANCELLED` | 0 | — | — |
+
+退避为指数退避（`base × 2^(n-1)`），封顶 5 分钟。重试额度用尽 → 任务落 `FAILED`；
+额度未用尽 → 任务落 `RETRY_WAIT`，调度器退避到期后放回 `QUEUED`，**新建 Attempt，历史不覆盖**。
+
+> 当前限制：`recompute=False` 的类别（归档/解析类）还没有"只重采不重算"的通道，
+> 暂按终态处理并告警；该通道随 B7 的采集与解析一起落地。
+
+### 7.4 C. 内部一致性
+
+- `resource_reservations` 仍为 HELD/ACTIVE，但对应 Attempt 或任务已终态 → 释放（REC-06）。
+- `jobs.status` 与最近 `job_events.to_status` 不一致 → 以事件流为准修正并告警（REC-10）。
+- 长时间停留在 `COLLECTING`（默认 30min）→ 重新下发 COLLECT 命令，最多 3 次
+  （`job_attempts.collect_retries`）；次数用尽 → 判定采集失败并告警（REC-09）。
+- `outbox_events` PENDING 超过 5min → 告警（REC-12）。
+
+### 7.5 关键原则：集群失联 ≠ 任务失败
+
+集群 `SUSPECT` 时暂停新派发（硬过滤 `CLUSTER_UNHEALTHY`），但保留 `RUNNING` 任务状态
+直到集群恢复或人工介入。判定集群失联的依据是心跳超时（默认 90s），
+**不能反推任务失败**——Executor 的上报是独立通道，它报了才算。
+
+### 7.6 相关接口与代码
+
+| 接口 / 模块 | 说明 |
+|---|---|
+| `POST /api/v1/executor/attempts/{id}/status` | Executor 上报作业状态（对账数据来源） |
+| `POST /api/v1/jobs/{id}/cancel` | 取消请求落库并下发 `CANCEL` 命令（REC-07） |
+| `POST /api/v1/jobs/{id}/retry` | 重试失败任务，新 Attempt 保留历史（API-12） |
+| `application/reconcile_service.py` | 三组对账的用例实现 |
+| `infrastructure/messaging/outbox.py` | Outbox 发布器，失败指数退避（REC-01） |
+| `infrastructure/messaging/consumer.py` | 幂等消费，去重表 `consumed_events`（REC-02） |
+| `infrastructure/db/advisory_lock.py` | 协调器单活锁（REC-03） |
+| `infrastructure/observability/alerts.py` | 告警出口与告警码（REC-10、REC-12） |
+
 
 ---
 

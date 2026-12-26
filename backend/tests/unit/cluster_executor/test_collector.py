@@ -72,7 +72,8 @@ def test_collector_uploads_each_group(
     collected = collector.collect(attempt_id=attempt_id, layout_dirs=_dirs(tmp_path), target=target)
 
     assert len(collected) == 3
-    assert {item["kind"] for item in collected} == {"output", "logs", "checkpoint"}
+    # 目录名要映射成平台认的产物类型——平台只认 OUTPUT/LOG/CHECKPOINT
+    assert {item["kind"] for item in collected} == {"OUTPUT", "LOG", "CHECKPOINT"}
 
 
 def test_collector_reports_metadata_with_checksum(

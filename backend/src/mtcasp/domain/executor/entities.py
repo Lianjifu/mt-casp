@@ -22,6 +22,24 @@ class CommandType:
     SYNC = "SYNC"
 
 
+class ExternalJobState:
+    """外部作业状态（Executor 上报给平台的）。
+
+    与调度器侧的取值保持一致，多一个 ``MISSING``——
+    **"作业在调度器上不存在"是独立于 ``UNKNOWN`` 的事实**：
+    ``UNKNOWN`` 是"查不到但可能还没进记账"，``MISSING`` 是"确认没有"。
+    """
+
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+    TIMEOUT = "TIMEOUT"
+    UNKNOWN = "UNKNOWN"
+    MISSING = "MISSING"
+
+
 @dataclass(frozen=True, slots=True)
 class ExecutorCommand:
     """一条待执行的命令。
