@@ -18,6 +18,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
+from mtcasp.application.input_service import sign_inputs
 from mtcasp.application.reconcile_service import record_attempt_status
 from mtcasp.application.usage_service import (
     StepUsage,
@@ -123,10 +124,11 @@ def request_upload_url(
     **大文件不走平台中转**——Executor 直接 PUT 到对象存储，
     平台只签发 URL。对象键由平台决定并记在产物记录里，
     Executor 上传后回调元数据与校验和。
+
+    **只能给自己集群的尝试签发**——否则任一集群的 Executor
+    都能给别人的尝试签上传地址。
     """
-    attempt = JobRepository(session).get_attempt(payload.attempt_id)
-    if attempt is None:
-        raise NotFoundError("执行尝试不存在")
+    attempt = _own_attempt(session, payload.attempt_id, cluster_id)
 
     storage = build_object_storage(get_settings())
     object_key = f"{attempt.job_id}/{payload.attempt_id}/{payload.kind}/{payload.filename}"
@@ -136,6 +138,25 @@ def request_upload_url(
         "upload_url": upload_url,
         "expires_in": UPLOAD_URL_TTL_SECONDS,
     }
+
+
+@router.post("/attempts/{attempt_id}/inputs")
+def request_input_urls(
+    attempt_id: uuid.UUID,
+    session: DbSession,
+    cluster_id: ExecutorCluster,
+) -> dict[str, object]:
+    """重新签发输入文件的下载地址。
+
+    **预签名 URL 有效期 ≤15 min**——命令在队列里放久了地址就失效，
+    Executor 拿到 403 时来这里重新要一次，而不是把任务判死。
+    """
+    attempt = _own_attempt(session, attempt_id, cluster_id)
+    job = JobRepository(session).get_any(attempt.job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+    descriptors = sign_inputs(session, job=job)
+    return {"items": [item.to_dict() for item in descriptors]}
 
 
 @router.post("/artifacts", status_code=status.HTTP_201_CREATED)
@@ -148,10 +169,10 @@ def record_artifact(
 
     Executor 上传完成后回调——平台记录校验和与结构化元数据，
     供后续检索与计量。
+
+    **重复回传幂等**——同一个尝试的同名同类产物只登记一次。
     """
-    attempt = JobRepository(session).get_attempt(payload.attempt_id)
-    if attempt is None:
-        raise NotFoundError("执行尝试不存在")
+    attempt = _own_attempt(session, payload.attempt_id, cluster_id)
     job = JobRepository(session).get_any(attempt.job_id)
     if job is None:
         raise NotFoundError("任务不存在")
@@ -164,7 +185,7 @@ def record_artifact(
             {"kind": payload.kind, "allowed": [item.value for item in ArtifactKind]},
         ) from exc
 
-    record = ArtifactRepository(session).create(
+    record, created = ArtifactRepository(session).register(
         tenant_id=job.tenant_id,
         project_id=job.project_id,
         job_id=job.id,
@@ -178,7 +199,21 @@ def record_artifact(
         metadata=payload.metadata,
     )
     session.commit()
-    return {"id": str(record.id), "filename": record.filename}
+    return {"id": str(record.id), "filename": record.filename, "created": created}
+
+
+def _own_attempt(session: Session, attempt_id: uuid.UUID, cluster_id: uuid.UUID) -> JobAttempt:
+    """取本次请求所属集群的尝试。
+
+    **不属于本集群的尝试一律当不存在**——命令下发、状态上报、
+    产物回传都必须过这一关，否则任一集群的令牌都能碰别的集群的数据。
+    """
+    attempt = JobRepository(session).get_attempt(attempt_id)
+    if attempt is None:
+        raise NotFoundError("执行尝试不存在")
+    if attempt.cluster_id is not None and attempt.cluster_id != cluster_id:
+        raise NotFoundError("执行尝试不存在")
+    return attempt
 
 
 @router.post("/heartbeat", response_model=ExecutorHeartbeatResponse)
@@ -402,6 +437,13 @@ def ack_command(
     if updated is None:
         raise NotFoundError("命令不存在")
 
+    if payload.status == "FAILED" and command.command_type in (
+        CommandType.PREPARE,
+        CommandType.SUBMIT,
+    ):
+        # 准备或提交失败的原因记在尝试上——对账最终判失败时用它，
+        # 而不是笼统地说"作业不见了"
+        _record_command_failure(session, command.attempt_id, str(result.get("error_message") or ""))
     if payload.status == "DONE" and command.command_type == CommandType.SUBMIT:
         _mark_attempt_submitted(session, command.attempt_id, result)
     if payload.status == "DONE" and command.command_type == CommandType.COLLECT:
@@ -435,6 +477,28 @@ def _emit_artifact_ready(session: Session, *, attempt_id: uuid.UUID | None) -> N
         },
     )
     logger.info("artifact_ready_emitted", job_id=str(job.id), attempt_id=str(attempt.id))
+
+
+def _record_command_failure(session: Session, attempt_id: uuid.UUID | None, message: str) -> None:
+    """把命令失败的原因记到尝试上。
+
+    **不改任务状态**——状态推进只有对账器一个出口，
+    这里只留证据。
+    """
+    if attempt_id is None or not message:
+        return
+    jobs = JobRepository(session)
+    attempt = jobs.get_attempt(attempt_id)
+    if attempt is None:
+        return
+    detail = dict(attempt.failure_detail or {})
+    detail["reason"] = message
+    jobs.update_attempt_status(
+        attempt_id=attempt_id,
+        expected_version=attempt.version,
+        status=attempt.status,
+        failure_detail=detail,
+    )
 
 
 def _mark_attempt_submitted(

@@ -8,11 +8,16 @@
 4. 配额不足或无可用集群时，任务退回队列并退避。
 
 **每个任务一个事务**——一个任务派发失败不影响同批次其他任务。
+
+**令牌桶在派发前扣令牌**（SCH-15）——桶状态落库，多个调度器实例共享；
+令牌不足的租户本轮让路，队列不会被单个租户独占。
 """
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -32,10 +37,13 @@ from mtcasp.application.dispatch_service import (
     load_dispatch_context,
     order_claims_fairly,
 )
+from mtcasp.application.scheduler_policy import TokenBucketState, TokenPolicy
 from mtcasp.domain.enums import JobStatus
 from mtcasp.domain.errors import ConcurrentModificationError
 from mtcasp.infrastructure.db.pool_cache import PoolSnapshotCache
+from mtcasp.infrastructure.db.token_repositories import TokenBucketRepository, TokenBucketRow
 from mtcasp.infrastructure.observability.logging import get_logger
+from mtcasp.settings import get_settings
 
 logger = get_logger(__name__)
 
@@ -48,6 +56,8 @@ class TickReport:
     dispatched: int = 0
     deferred: int = 0
     rejected: int = 0
+    #: 因令牌不足本轮让路的任务数
+    token_starved: int = 0
     outcomes: list[DispatchOutcome] = field(default_factory=list)
 
     def as_log(self) -> dict[str, Any]:
@@ -56,7 +66,19 @@ class TickReport:
             "dispatched": self.dispatched,
             "deferred": self.deferred,
             "rejected": self.rejected,
+            "token_starved": self.token_starved,
         }
+
+
+def default_token_policy() -> TokenPolicy:
+    """从设置装配令牌桶策略。"""
+    config = get_settings().scheduler_config
+    return TokenPolicy(
+        burst=config.token_bucket_burst,
+        refill_rate=config.token_refill_rate,
+        weight_base=config.token_weight_base,
+        weight_min=config.token_weight_min,
+    )
 
 
 def run_tick(
@@ -65,6 +87,7 @@ def run_tick(
     config: DispatchConfig,
     now: datetime | None = None,
     cache: PoolSnapshotCache | None = None,
+    token_policy: TokenPolicy | None = None,
 ) -> TickReport:
     """执行一轮调度。
 
@@ -72,29 +95,52 @@ def run_tick(
     每派发一个任务后调用方可以决定是否提交，
     通常是"成功一个提交一个"，失败的不影响已成功的。
     """
+    started = time.perf_counter()
     current = now or datetime.now(UTC)
+    policy = token_policy or default_token_policy()
     jobs = claim_jobs(session, config=config, now=current)
     if not jobs:
-        return TickReport()
+        report = TickReport()
+        _record_metrics(session, report=report, waits=[], elapsed=time.perf_counter() - started)
+        return report
 
+    demands = Counter(job.tenant_id for job in jobs)
     claims = [
         ClaimedJob(
             job=job,
             tenant_id=job.tenant_id,
             priority=job.priority,
             waiting_seconds=_waiting_seconds(job.queued_at, current),
+            demand=demands[job.tenant_id],
         )
         for job in jobs
     ]
-    ordered = order_claims_fairly(claims, tokens=_tenant_tokens(session, claims))
+    tokens, refill_rates = _tenant_tokens(session, claims, policy=policy, now=current)
+    ordered = order_claims_fairly(claims, tokens=tokens)
 
     outcomes: list[DispatchOutcome] = []
     dispatched = 0
     deferred = 0
     rejected = 0
+    starved = 0
     waits: list[int] = []
 
     for claim in ordered:
+        if not _take_token(
+            session,
+            claim.tenant_id,
+            policy=policy,
+            refill_rate=refill_rates[claim.tenant_id],
+            now=current,
+        ):
+            # 令牌不足——本轮让路。任务留在队列里，下轮再来。
+            starved += 1
+            logger.info(
+                "dispatch_token_shortage",
+                job_id=str(claim.job.id),
+                tenant_id=str(claim.tenant_id),
+            )
+            continue
         outcome = _dispatch_one(session, claim=claim, config=config, now=current, cache=cache)
         outcomes.append(outcome)
         if outcome.dispatched:
@@ -105,25 +151,35 @@ def run_tick(
             # 退避记录是有意的状态变更——提交它，
             # 否则任务的退避信息会随回滚一起丢掉。
             deferred += 1
+            # 没派发出去就不该扣租户的令牌——还回去。
+            _refund_token(session, claim.tenant_id, now=current)
             session.commit()
         else:
             rejected += 1
+            # 回滚会把刚才扣的令牌一起还回去
             session.rollback()
+
+    if starved:
+        # 让路的任务还锁在行上——提交掉，把锁释放给下一轮
+        session.commit()
 
     report = TickReport(
         claimed=len(jobs),
         dispatched=dispatched,
         deferred=deferred,
         rejected=rejected,
+        token_starved=starved,
         outcomes=outcomes,
     )
-    _record_metrics(session, report=report, waits=waits)
+    _record_metrics(session, report=report, waits=waits, elapsed=time.perf_counter() - started)
     logger.info("scheduler_tick", **report.as_log())
     return report
 
 
-def _record_metrics(session: Session, *, report: TickReport, waits: list[int]) -> None:
-    """记录调度指标（SCH-11）。
+def _record_metrics(
+    session: Session, *, report: TickReport, waits: list[int], elapsed: float
+) -> None:
+    """记录调度指标（SCH-11、OBS-06）。
 
     **指标失败不影响调度**——埋点不该拖垮主流程。
     """
@@ -131,11 +187,13 @@ def _record_metrics(session: Session, *, report: TickReport, waits: list[int]) -
         from mtcasp.infrastructure.observability.metrics import (
             QUEUE_DEPTH,
             record_tick,
+            record_tick_seconds,
             record_waits,
         )
 
         record_tick(report)
         record_waits(waits)
+        record_tick_seconds(elapsed)
         QUEUE_DEPTH.set(_queue_depth(session))
     except Exception:  # noqa: BLE001 - 埋点失败不能影响调度
         logger.warning("scheduler_metrics_failed")
@@ -288,25 +346,101 @@ def _candidates(job: Any, clusters: Any, pools: Any, snapshots: Any, request: An
     )
 
 
-def _tenant_tokens(session: Session, claims: list[ClaimedJob]) -> dict[uuid.UUID, float]:
-    """各租户的可用令牌。
+def _tenant_tokens(
+    session: Session,
+    claims: list[ClaimedJob],
+    *,
+    policy: TokenPolicy,
+    now: datetime,
+) -> tuple[dict[uuid.UUID, float], dict[uuid.UUID, float]]:
+    """各租户的可用令牌与补充速率。
 
-    令牌桶的持久化在多实例部署下需要独立表；单实例期先用配额余量近似——
-    租户的剩余并发额度越多，份额越高，效果与令牌桶一致。
+    **令牌来自落库的令牌桶**（SCH-15）——份额状态跨调度器实例共享，
+    各实例各算各的就没有"单租户不可独占队列"这回事。
+
+    没有桶记录的租户在这里**惰性建桶**，桶是满的。
     """
     from mtcasp.infrastructure.db.job_repositories import QuotaRepository
 
+    repo = TokenBucketRepository(session)
     quotas = QuotaRepository(session)
     tokens: dict[uuid.UUID, float] = {}
+    refill_rates: dict[uuid.UUID, float] = {}
     for claim in claims:
-        if claim.tenant_id in tokens:
+        tenant_id = claim.tenant_id
+        if tenant_id in tokens:
             continue
-        quota = quotas.get(tenant_id=claim.tenant_id)
-        if quota is None:
-            tokens[claim.tenant_id] = 1.0
-        else:
-            tokens[claim.tenant_id] = float(max(0, quota.max_concurrent_jobs))
-    return tokens
+        quota = quotas.get(tenant_id=tenant_id)
+        refill_rate = policy.refill_rate_for(
+            max_concurrent_jobs=quota.max_concurrent_jobs if quota else None
+        )
+        refill_rates[tenant_id] = refill_rate
+        row = repo.ensure(tenant_id=tenant_id, burst=policy.burst, refill_rate=refill_rate, now=now)
+        tokens[tenant_id] = _to_state(row).refilled(now.timestamp()).tokens if row else 0.0
+    return tokens, refill_rates
+
+
+def _take_token(
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    policy: TokenPolicy,
+    refill_rate: float,
+    now: datetime,
+) -> bool:
+    """扣一个令牌；不足返回 ``False``（本轮让路）。
+
+    **补充与扣减都在行锁下做**——两个实例同时补充等于速率翻倍，
+    同时扣减会让同一个令牌被用两次。
+    """
+    repo = TokenBucketRepository(session)
+    if (
+        repo.ensure(tenant_id=tenant_id, burst=policy.burst, refill_rate=refill_rate, now=now)
+        is None
+    ):
+        return False
+    row = repo.lock(tenant_id=tenant_id)
+    if row is None:
+        return False
+    state = _to_state(row).refilled(now.timestamp())
+    if not state.try_consume(1.0):
+        # 补充要落库，否则这段时间会被反复重算
+        repo.save(_to_row(state))
+        return False
+    repo.save(_to_row(state.consume(1.0)))
+    return True
+
+
+def _refund_token(session: Session, tenant_id: uuid.UUID, *, now: datetime) -> None:
+    """把令牌还回去——派发没成功就不该扣租户的份额。"""
+    repo = TokenBucketRepository(session)
+    row = repo.lock(tenant_id=tenant_id)
+    if row is None:
+        return
+    state = _to_state(row).refilled(now.timestamp())
+    repo.save(_to_row(state.restored(1.0)))
+
+
+def _to_state(row: TokenBucketRow) -> TokenBucketState:
+    """数据库行 → 令牌桶领域状态。"""
+    return TokenBucketState(
+        tenant_id=row.tenant_id,
+        tokens=row.tokens,
+        capacity=row.burst,
+        refill_rate=row.refill_rate,
+        last_refill_at=row.last_refill_at.timestamp(),
+    )
+
+
+def _to_row(state: TokenBucketState) -> TokenBucketRow:
+    """令牌桶领域状态 → 数据库行。"""
+    return TokenBucketRow(
+        tenant_id=state.tenant_id,
+        tokens=state.tokens,
+        burst=state.capacity,
+        refill_rate=state.refill_rate,
+        last_refill_at=datetime.fromtimestamp(state.last_refill_at, tz=UTC),
+    )
 
 
 def _waiting_seconds(queued_at: datetime | None, now: datetime) -> int:

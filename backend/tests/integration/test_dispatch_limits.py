@@ -150,7 +150,6 @@ def _submit(
             "template_version_id": str(workspace["template_id"]),
             "parameters": {"encut": 520},
             "resource_request": {"cpu_cores": cpu_cores, "mem_mb": 16_384},
-            "inputs": [{"role": "structure", "filename": "POSCAR"}],
             "idempotency_key": key,
         },
         headers=headers,

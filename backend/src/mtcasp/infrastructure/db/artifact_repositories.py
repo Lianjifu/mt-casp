@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mtcasp.domain.enums import ArtifactKind, RetentionClass
+from mtcasp.domain.errors import DuplicateError
 from mtcasp.infrastructure.db.models import Artifact as ArtifactModel
 from mtcasp.infrastructure.db.repositories import flush_or_duplicate
 
@@ -78,6 +79,79 @@ class ArtifactRepository:
         self._session.add(model)
         flush_or_duplicate(self._session, duplicate_message="产物记录已存在")
         return _to_record(model)
+
+    def register(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_id: uuid.UUID,
+        job_id: uuid.UUID | None,
+        attempt_id: uuid.UUID | None,
+        kind: ArtifactKind,
+        filename: str,
+        object_key: str,
+        size_bytes: int,
+        checksum_sha256: str,
+        content_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        retention_class: RetentionClass = RetentionClass.STANDARD,
+        expires_at: datetime | None = None,
+    ) -> tuple[ArtifactRecord, bool]:
+        """登记产物，**重复登记不产生第二行**（API-17 的幂等要求）。
+
+        同一尝试的同名同类产物只应有一条——Executor 重跑、回执重投都会
+        再登记一次。已存在时返回既有记录并把 ``created`` 置为假。
+
+        用保存点把唯一约束冲突挡在局部事务里：冲突不会让整个会话进入
+        失败状态，调用方照常往下走。
+        """
+        try:
+            with self._session.begin_nested():
+                record = self.create(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    job_id=job_id,
+                    attempt_id=attempt_id,
+                    kind=kind,
+                    filename=filename,
+                    object_key=object_key,
+                    size_bytes=size_bytes,
+                    checksum_sha256=checksum_sha256,
+                    content_type=content_type,
+                    metadata=metadata,
+                    retention_class=retention_class,
+                    expires_at=expires_at,
+                )
+                return record, True
+        except DuplicateError:
+            existing = self.find_for_attempt(
+                attempt_id=attempt_id,
+                kind=kind,
+                filename=filename,
+            )
+            if existing is None:
+                raise
+            return existing, False
+
+    def find_for_attempt(
+        self,
+        *,
+        attempt_id: uuid.UUID | None,
+        kind: ArtifactKind,
+        filename: str,
+    ) -> ArtifactRecord | None:
+        """按尝试、类型与文件名取产物。"""
+        if attempt_id is None:
+            return None
+        stmt = (
+            select(ArtifactModel)
+            .where(ArtifactModel.attempt_id == attempt_id)
+            .where(ArtifactModel.kind == kind.value)
+            .where(ArtifactModel.filename == filename)
+            .limit(1)
+        )
+        model = self._session.execute(stmt).scalar_one_or_none()
+        return _to_record(model) if model else None
 
     def list_for_attempt(self, attempt_id: uuid.UUID) -> list[ArtifactRecord]:
         """取一次尝试的全部产物。"""

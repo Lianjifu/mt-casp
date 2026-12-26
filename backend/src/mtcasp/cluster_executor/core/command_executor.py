@@ -12,12 +12,13 @@ Executor 可能崩溃。重启后先反查：查到说明提交成功了（补�
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from mtcasp.cluster_executor.adapters.base import (
     SchedulerAdapter,
@@ -31,6 +32,13 @@ from mtcasp.cluster_executor.adapters.sbatch_script import (
     render_sbatch_script,
 )
 from mtcasp.cluster_executor.core.collector import Collector, PlatformUploadTarget
+from mtcasp.cluster_executor.core.input_downloader import (
+    InputDownloadError,
+    InputUrlExpiredError,
+    copy_local,
+    download_to,
+    verify_local,
+)
 from mtcasp.cluster_executor.core.platform_client import PlatformClient, PlatformError
 from mtcasp.cluster_executor.core.status_reporter import StatusReporter
 from mtcasp.cluster_executor.core.workspace import WorkspaceLayout
@@ -72,6 +80,7 @@ class CommandExecutor:
         receipt_lookup_timeout_seconds: int = 300,
         status_reporter: StatusReporter | None = None,
         collector: Collector | None = None,
+        download_client: httpx.Client | None = None,
     ) -> None:
         self._scheduler = scheduler
         self._store = store
@@ -80,6 +89,7 @@ class CommandExecutor:
         self._receipt_timeout = receipt_lookup_timeout_seconds
         self._status_reporter = status_reporter
         self._collector = collector
+        self._download_client = download_client
 
     def execute(self, command_id: uuid.UUID, command_type: str, payload: dict[str, Any]) -> None:
         """执行一条命令并回执。
@@ -107,7 +117,7 @@ class CommandExecutor:
         try:
             try:
                 result = self._dispatch(command_type, payload)
-            except (CommandError, SchedulerError, ScriptRenderError) as exc:
+            except (CommandError, SchedulerError, ScriptRenderError, InputDownloadError) as exc:
                 self._store.finish_command(
                     command_id=command_id,
                     status="FAILED",
@@ -178,6 +188,11 @@ class CommandExecutor:
                 )
             # 超阈值仍查不到——判定上次确实没提交成功，可以重提
             self._store.forget_submit(attempt_id)
+
+        # 输入必须已经就位——没有输入就提交等于白烧机时
+        expected_inputs = payload.get("inputs") or []
+        if expected_inputs:
+            self._require_inputs(layout, expected_inputs)
 
         spec = _sbatch_spec(payload, layout, attempt_id)
         script = render_sbatch_script(spec, payload.get("parameters") or {})
@@ -270,26 +285,90 @@ class CommandExecutor:
                 raise CommandError("输入文件缺少文件名")
             # 只取文件名，不接受带路径的分量
             safe_name = Path(filename).name
-            source = Path(str(item.get("source_path") or ""))
-            if not source.is_file():
-                raise CommandError(f"输入文件不存在: {safe_name}")
-            expected = item.get("checksum_sha256")
-            actual = _sha256_of_file(source)
-            if expected and expected != actual:
-                raise CommandError(
-                    f"输入文件校验和不符: {safe_name}（期望 {expected}，实际 {actual}）"
-                )
+            expected = str(item.get("checksum_sha256") or "") or None
             target = layout.input_dir / safe_name
-            target.write_bytes(source.read_bytes())
+            source = item.get("source_path")
+            url = item.get("download_url")
+            if url:
+                checksum, size = self._fetch_input(
+                    url=str(url),
+                    target=target,
+                    expected=expected,
+                    attempt_id=attempt_id,
+                    item=item,
+                )
+            elif source:
+                # 输入本来就在集群上——不必绕一圈对象存储
+                checksum, size = copy_local(
+                    Path(str(source)), target=target, expected_sha256=expected
+                )
+            else:
+                raise CommandError(f"输入文件缺少下载地址: {safe_name}")
             prepared.append(
                 {
                     "filename": safe_name,
-                    "checksum_sha256": actual,
-                    "size_bytes": target.stat().st_size,
+                    "checksum_sha256": checksum,
+                    "size_bytes": size,
                 }
             )
 
         return {"prepared": prepared, "input_dir": str(layout.input_dir)}
+
+    def _fetch_input(
+        self,
+        *,
+        url: str,
+        target: Path,
+        expected: str | None,
+        attempt_id: uuid.UUID,
+        item: dict[str, Any],
+    ) -> tuple[str, int]:
+        """下载输入文件；地址过期时重新签发再试一次。
+
+        **过期不是失败**——预签名 URL 的有效期只有 15 分钟，
+        命令在队列里放久了就失效，重新签发一次即可。
+        """
+        absolute = self._platform.absolute_url(url)
+        try:
+            return download_to(
+                absolute, target=target, expected_sha256=expected, client=self._download_client
+            )
+        except InputUrlExpiredError:
+            refreshed = self._platform.request_input_urls(attempt_id=attempt_id)
+            new_url = _match_input_url(refreshed, item)
+            if not new_url:
+                raise CommandError(
+                    f"输入文件下载地址失效且无法重新签发: {item.get('filename')}"
+                ) from None
+        except InputDownloadError as exc:
+            raise CommandError(f"输入文件准备失败: {exc}") from exc
+        try:
+            return download_to(
+                self._platform.absolute_url(new_url),
+                target=target,
+                expected_sha256=expected,
+                client=self._download_client,
+            )
+        except InputDownloadError as exc:
+            raise CommandError(f"输入文件准备失败: {exc}") from exc
+
+    def _require_inputs(self, layout: WorkspaceLayout, inputs: list[dict[str, Any]]) -> None:
+        """提交前确认输入已经就位。
+
+        **没有输入就提交等于白烧机时**——PREPARE 没成功就不能提交。
+        """
+        for item in inputs:
+            filename = str(item.get("filename") or "")
+            if not filename:
+                raise CommandError("输入清单里有条目缺少文件名")
+            target = layout.input_dir / Path(filename).name
+            expected = str(item.get("checksum_sha256") or "") or None
+            try:
+                verify_local(target, expected_sha256=expected)
+            except InputDownloadError as exc:
+                raise CommandError(f"输入文件未就绪: {filename}（{exc}）") from exc
+            if not target.is_file():
+                raise CommandError(f"输入文件未就绪: {filename}")
 
     # ---- SYNC ----
 
@@ -379,13 +458,23 @@ class CommandExecutor:
         return len(payload)
 
 
-def _sha256_of_file(path: Path) -> str:
-    """文件内容的 sha256。"""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _match_input_url(items: list[dict[str, Any]], item: dict[str, Any]) -> str | None:
+    """在重新签发的输入描述里找到对应的那一条。
+
+    **先按产物标识匹配，再退回文件名**——产物标识最准，
+    但历史命令里可能没有它。
+    """
+    artifact_id = item.get("artifact_id")
+    filename = str(item.get("filename") or "")
+    for candidate in items:
+        if artifact_id and candidate.get("artifact_id") == artifact_id:
+            url = candidate.get("download_url")
+            return str(url) if url else None
+    for candidate in items:
+        if filename and candidate.get("filename") == filename:
+            url = candidate.get("download_url")
+            return str(url) if url else None
+    return None
 
 
 def _uuid(payload: dict[str, Any], key: str) -> uuid.UUID:
@@ -440,7 +529,30 @@ def _sbatch_spec(
         environment={
             str(key): str(value) for key, value in (payload.get("environment") or {}).items()
         },
+        input_dir=str(layout.input_dir),
+        input_roles=_input_role_files(payload),
     )
+
+
+def _input_role_files(payload: dict[str, Any]) -> dict[str, str]:
+    """输入清单里的「角色 → 文件名」映射。
+
+    **角色必须唯一**——重名时 ``{input:角色}`` 到底指哪个文件说不清，
+    与其猜一个，不如直接报错。
+    """
+    mapping: dict[str, str] = {}
+    for item in payload.get("inputs") or []:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "")
+        filename = str(item.get("filename") or "")
+        if not role or not filename:
+            continue
+        existing = mapping.get(role)
+        if existing is not None and existing != filename:
+            raise ScriptRenderError(f"输入角色重复: {role}")
+        mapping[role] = filename
+    return mapping
 
 
 def _is_stale(submitted_at: datetime, timeout_seconds: int) -> bool:

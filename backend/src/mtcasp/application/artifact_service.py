@@ -1,7 +1,8 @@
-"""采集、解析与归档（RUN-01、RUN-06、RUN-07）。
+"""采集、解析与归档（RUN-01、RUN-06、RUN-07、RUN-18）。
 
 五层成功判定的后三层在这里落地：**数值收敛**（解析器读到收敛标志）、
-**科学有效**（规则集通过）、**解析成功**（指标抽取无异常）。
+**科学有效**（规则集通过）、**解析成功**（指标抽取无异常，
+且产物完整可读、校验和一致）。
 前两层（进程成功、计算正常结束）由调度与协调器判定。
 
 **解析失败只重试解析**（RUN-06）——不重算、不新建 Attempt：
@@ -9,6 +10,8 @@
 
 **归档完成并校验通过**（RUN-07）才允许清理临时目录——
 校验和不对说明文件传坏了，这时候清掉工作目录就再也找不回来了。
+归档校验的结论**直接参与成功判定**（RUN-18）：
+校验和不符、对象读不出，都不许显示成 ``SUCCEEDED``。
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from mtcasp.domain.enums import ComputationStatus, RetentionClass
+from mtcasp.domain.enums import ComputationStatus, FailureCategory, RetentionClass
 from mtcasp.infrastructure.db.artifact_repositories import ArtifactRecord, ArtifactRepository
 from mtcasp.infrastructure.db.result_repositories import ResultSummaryRepository
 from mtcasp.infrastructure.object_storage.client import ObjectStorage, StorageError
@@ -55,6 +58,21 @@ class OutputSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class ArchiveVerification:
+    """归档校验结论（RUN-18）。
+
+    ``problems`` 非空即表示归档没通过——任务不能进 ``SUCCEEDED``。
+    """
+
+    #: 全部产物是否都可读且校验和一致
+    verified: bool
+    #: 没通过的原因（每条都能定位到具体文件）
+    problems: tuple[str, ...] = ()
+    #: 校验通过的产物及其内容
+    readable: tuple[tuple[ArtifactRecord, bytes], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ProcessOutcome:
     """一次采集解析的结果。"""
 
@@ -67,6 +85,8 @@ class ProcessOutcome:
     problems: tuple[str, ...] = ()
     #: 归档是否校验通过
     archived: bool = False
+    #: 失败类别。归档类失败只重试归档，不重算（ADR-3）。
+    failure_category: FailureCategory | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -172,6 +192,36 @@ def process_attempt_results(
         )
         return ProcessOutcome(status=ComputationStatus.INVALID, problems=problems, archived=False)
 
+    # 归档校验**排在解析之前**（RUN-18）：产物读不出或校验和不对时，
+    # 解析结论本身就不可信——先校验再解析，免得拿残缺输入得出"成功"。
+    verification = _verify_artifacts(artifacts, storage)
+    if not verification.verified:
+        logger.warning(
+            "artifact_archive_verification_failed",
+            attempt_id=str(attempt_id),
+            problems=list(verification.problems),
+        )
+        _write_summary(
+            summaries,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            job_id=job_id,
+            attempt_id=attempt_id,
+            parser_key=parser_key or "none",
+            parser_version=parser_version or "v0",
+            status=ComputationStatus.INVALID,
+            validation={
+                "reason": "产物归档校验未通过",
+                "problems": list(verification.problems),
+            },
+        )
+        return ProcessOutcome(
+            status=ComputationStatus.INVALID,
+            problems=verification.problems,
+            archived=False,
+            failure_category=FailureCategory.ARCHIVE,
+        )
+
     if not parser_key:
         # 没配解析器——判不出科学有效性，不算成功
         _write_summary(
@@ -194,7 +244,7 @@ def process_attempt_results(
         logger.warning("parser_not_found", parser_key=parser_key, error=str(exc))
         return ProcessOutcome(status=ComputationStatus.UNKNOWN, problems=(str(exc),))
 
-    inputs = _load_inputs(artifacts, storage)
+    inputs = _load_inputs(verification.readable)
     request = ParseRequest(
         attempt_id=attempt_id,
         job_id=job_id,
@@ -247,8 +297,7 @@ def process_attempt_results(
 
     archived = _archive(
         repo,
-        artifacts=artifacts,
-        storage=storage,
+        readable=verification.readable,
         metadata={
             "parser_key": parser.key,
             "parser_version": parser.version,
@@ -296,53 +345,83 @@ def _write_summary(
     )
 
 
-def _load_inputs(
+def _verify_artifacts(
     artifacts: list[ArtifactRecord], storage: ObjectStorage
-) -> tuple[ArtifactInput, ...]:
-    """从对象存储读出待解析的文件。"""
-    inputs: list[ArtifactInput] = []
+) -> ArchiveVerification:
+    """校验产物：读得出来，且内容与登记的校验和一致。
+
+    **读不出（存储异常）一律算失败，不静默跳过**——跳过意味着解析可能
+    跑在残缺输入上，得出的"成功"没有任何意义；而且跳过之后，
+    判定链上就看不见这个问题了。这里选择"让归档失败、任务判失败"，
+    产物本身多半没坏（存储抖动），重试比重算便宜得多。
+
+    **清单里没有的产物不算缺失**——必需性由 :func:`check_integrity` 判定；
+    这里只管"已经登记在清单里的产物是否完好"：读不出、校验和不符都算失败。
+    """
+    problems: list[str] = []
+    readable: list[tuple[ArtifactRecord, bytes]] = []
     for record in artifacts:
         try:
             content = storage.get(record.object_key)
-        except StorageError:
-            logger.warning("artifact_read_failed", artifact_id=str(record.id))
+        except StorageError as exc:
+            ARCHIVE_TOTAL.labels(result="read_error").inc()
+            problems.append(f"产物读取失败: {record.filename}（对象存储异常: {exc}）")
+            logger.warning(
+                "artifact_read_failed",
+                artifact_id=str(record.id),
+                filename=record.filename,
+                error=str(exc),
+            )
             continue
-        inputs.append(ArtifactInput(filename=record.filename, content=content))
-    return tuple(inputs)
+        checksum = hashlib.sha256(content).hexdigest()
+        if checksum != record.checksum_sha256:
+            ARCHIVE_TOTAL.labels(result="checksum_mismatch").inc()
+            problems.append(
+                f"产物校验和不符: {record.filename}"
+                f"（期望 {record.checksum_sha256}，实际 {checksum}）"
+            )
+            logger.warning(
+                "artifact_checksum_mismatch",
+                artifact_id=str(record.id),
+                filename=record.filename,
+                expected=record.checksum_sha256,
+                actual=checksum,
+            )
+            continue
+        ARCHIVE_TOTAL.labels(result="ok").inc()
+        readable.append((record, content))
+    return ArchiveVerification(
+        verified=not problems,
+        problems=tuple(problems),
+        readable=tuple(readable),
+    )
+
+
+def _load_inputs(
+    readable: tuple[tuple[ArtifactRecord, bytes], ...],
+) -> tuple[ArtifactInput, ...]:
+    """把校验通过的产物内容交给解析器。
+
+    **不再重新读对象存储**——读过一次并校验过了，
+    解析用的就是校验时拿到的那份内容，保证"判的和用的"是同一份数据。
+    """
+    return tuple(
+        ArtifactInput(filename=record.filename, content=content) for record, content in readable
+    )
 
 
 def _archive(
     repo: ArtifactRepository,
     *,
-    artifacts: list[ArtifactRecord],
-    storage: ObjectStorage,
+    readable: tuple[tuple[ArtifactRecord, bytes], ...],
     metadata: dict[str, Any],
     retention_class: RetentionClass,
 ) -> bool:
-    """归档：校验和核对 + 写入元数据。
+    """归档：把解析结论写进产物元数据。
 
-    **校验和不符就不算归档完成**——文件传坏了，
-    这时清工作目录就再也找不回来。
+    **只处理校验通过的产物**——校验和不对的文件，写进去的元数据也是错的。
     """
-    verified = True
-    for record in artifacts:
-        try:
-            content = storage.get(record.object_key)
-        except StorageError:
-            verified = False
-            continue
-        checksum = hashlib.sha256(content).hexdigest()
-        if checksum != record.checksum_sha256:
-            logger.warning(
-                "artifact_checksum_mismatch",
-                artifact_id=str(record.id),
-                expected=record.checksum_sha256,
-                actual=checksum,
-            )
-            verified = False
-            continue
+    for record, _content in readable:
         merged = {**record.metadata, **metadata}
         repo.update_metadata(record.id, metadata=merged, retention_class=retention_class)
-    # 归档成功率（OBS-03）——校验和不对的算失败
-    ARCHIVE_TOTAL.labels(result="ok" if verified else "checksum_mismatch").inc(len(artifacts))
-    return verified
+    return True

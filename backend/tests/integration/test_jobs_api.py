@@ -29,6 +29,7 @@ from mtcasp.infrastructure.db.repositories import (
     UserRepository,
 )
 from mtcasp.infrastructure.security.password import hash_password
+from tests.integration.input_support import upload_input
 
 pytestmark = pytest.mark.integration
 
@@ -43,8 +44,8 @@ PARAM_SCHEMA = {
 
 
 @pytest.fixture
-def workspace(db_session: Session) -> dict[str, Any]:
-    """租户 + 项目 + 软件 + 模板 + 集群 + 资源池。"""
+def workspace(client: TestClient, db_session: Session) -> dict[str, Any]:
+    """租户 + 项目 + 软件 + 模板 + 集群 + 资源池 + 一个已上传的输入产物。"""
     tenant = TenantRepository(db_session).create(slug="demo", name="演示租户")
     user = UserRepository(db_session).create(
         email="admin@example.com",
@@ -92,6 +93,8 @@ def workspace(db_session: Session) -> dict[str, Any]:
         total_cpu=1000,
     )
     db_session.commit()
+    headers = _login(client, "admin@example.com", tenant.id)
+    artifact_id = upload_input(client, headers, project_id=project.id)
     return {
         "tenant_id": tenant.id,
         "user_id": user.id,
@@ -99,6 +102,7 @@ def workspace(db_session: Session) -> dict[str, Any]:
         "template_id": template.id,
         "version_id": version.id,
         "pool_id": pool.id,
+        "artifact_id": artifact_id,
     }
 
 
@@ -117,7 +121,13 @@ def _submit_body(workspace: dict[str, Any], key: str, **overrides: Any) -> dict[
         "template_version_id": str(workspace["template_id"]),
         "parameters": {"encut": 520},
         "resource_request": {"cpu_cores": 8, "mem_mb": 16_384},
-        "inputs": [{"role": "structure", "filename": "POSCAR"}],
+        "inputs": [
+            {
+                "role": "structure",
+                "artifact_id": workspace["artifact_id"],
+                "filename": "POSCAR",
+            }
+        ],
         "idempotency_key": key,
     }
     body.update(overrides)

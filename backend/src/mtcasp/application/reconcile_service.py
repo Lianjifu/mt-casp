@@ -363,13 +363,19 @@ def _apply_report(
                 report=report,
             )
         else:
-            # 从没提交成功——提交这一步失败了
+            # 从没提交成功——提交这一步失败了。
+            # 准备/提交命令失败时 Executor 会把原因记在尝试上，
+            # 用它替代笼统的"判定未提交"——用户要看到具体原因。
+            reason = str((attempt.failure_detail or {}).get("reason") or "")
             _fail_attempt(
                 session,
                 job=job,
                 attempt=attempt,
                 category=FailureCategory.RUNTIME_ERROR,
-                detail={"reason": "Executor 确认没有该作业，判定未提交", **detail},
+                detail={
+                    "reason": reason or "Executor 确认没有该作业，判定未提交",
+                    **detail,
+                },
                 exit_code=status_report.exit_code,
                 alerts=alerts,
                 now=now,

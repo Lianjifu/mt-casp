@@ -27,7 +27,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from mtcasp.application.job_service import JobInput, SubmitJobCommand, cancel_job, submit_job
+from mtcasp.application.job_service import (
+    JobInput,
+    SubmitJobCommand,
+    cancel_job,
+    resolve_input_manifest,
+    submit_job,
+)
 from mtcasp.domain.batch.entities import Batch
 from mtcasp.domain.batch.sharding import (
     Shard,
@@ -126,6 +132,14 @@ def create_batch(
         raise ShardingError("参数集不能为空")
 
     _validate_shards(session, tenant_id=tenant_id, shards=shards, command=command)
+    # 输入文件在创建时就校验并落成权威清单——分片是异步生成的，
+    # 到生成时才发现输入不可用会留下一堆半成品
+    input_manifest = resolve_input_manifest(
+        session,
+        tenant_id=tenant_id,
+        project_id=command.project_id,
+        inputs=command.inputs,
+    )
 
     return BatchRepository(session).create(
         tenant_id=tenant_id,
@@ -133,15 +147,7 @@ def create_batch(
         template_version_id=command.template_version_id,
         name=command.name,
         param_set=[_shard_payload(shard) for shard in shards],
-        inputs=[
-            {
-                "role": item.role,
-                "artifact_id": str(item.artifact_id) if item.artifact_id else None,
-                "filename": item.filename,
-                "checksum_sha256": item.checksum_sha256,
-            }
-            for item in command.inputs
-        ],
+        inputs=input_manifest,
         total_count=len(shards),
         max_concurrency=max(1, command.max_concurrency),
         priority=command.priority,

@@ -45,6 +45,7 @@ _OWN_TABLES = (
     "submit_receipts",
     "resource_reservations",
     "tenant_quotas",
+    "tenant_dispatch_tokens",
     "outbox_events",
     "admin_data_grants",
     "refresh_tokens",
@@ -121,7 +122,8 @@ def clean_db(engine: object) -> Iterator[None]:
                 "attempt_status_reports, consumed_events, groups, group_members, "
                 "project_group_access, usage_records, storage_usage_snapshots, "
                 "price_items, price_books, outbox_events, result_summaries, "
-                "audit_logs, batches, batch_jobs, workflow_steps, workflow_runs CASCADE"
+                "audit_logs, batches, batch_jobs, workflow_steps, workflow_runs, "
+                "tenant_dispatch_tokens CASCADE"
             )
         )
 

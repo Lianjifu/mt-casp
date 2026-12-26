@@ -22,15 +22,21 @@ from mtcasp.application.reconcile_service import (
     reconcile_internal,
     reconcile_submissions,
 )
+from mtcasp.application.retention_service import cleanup_expired_artifacts
 from mtcasp.application.storage_usage import collect_daily_storage_snapshots
 from mtcasp.entrypoints.runner import ServiceRunner
 from mtcasp.infrastructure.db.advisory_lock import AdvisoryLock
 from mtcasp.infrastructure.db.engine import dispose_engine, get_engine, get_session_factory
+from mtcasp.infrastructure.object_storage.client import build_object_storage
 from mtcasp.infrastructure.observability.alerts import AlertSink, LoggingAlertSink
 from mtcasp.infrastructure.observability.logging import configure_logging, get_logger
 from mtcasp.settings import get_settings
 
 logger = get_logger(__name__)
+
+#: 上次保留期清理的时刻。进程内状态即可——协调器同一时刻只有一个活跃实例
+#: （advisory lock），多实例重复清理也无害（清不到东西而已）。
+_last_cleanup_at: datetime | None = None
 
 
 def build_config() -> ReconcileConfig:
@@ -86,6 +92,7 @@ def tick(alerts: AlertSink | None = None) -> ReconcileReport:
             session_factory,
             lambda session: collect_daily_storage_snapshots(session, reference=now),
         )
+        _run_retention_cleanup(session_factory, now=now)
 
     logger.info(
         "reconciler_tick",
@@ -127,6 +134,36 @@ def _run_report(
             session.rollback()
             raise
     return result
+
+
+def _run_retention_cleanup(session_factory: sessionmaker[Session], *, now: datetime) -> None:
+    """按周期清理到期产物（REC-13）。
+
+    **清理失败不能拖垮对账主循环**——记日志，下一轮再来。
+    失败的这一轮不记时间戳，间隔到了就重试。
+    """
+    global _last_cleanup_at
+
+    interval = get_settings().reconciler_config.retention_cleanup_interval_seconds
+    if _last_cleanup_at is not None and (now - _last_cleanup_at).total_seconds() < interval:
+        return
+
+    try:
+        storage = build_object_storage(get_settings())
+        with session_factory() as session:
+            result = cleanup_expired_artifacts(session, storage=storage, now=now)
+            session.commit()
+    except Exception:
+        logger.exception("artifact_cleanup_failed")
+        return
+
+    _last_cleanup_at = now
+    logger.info(
+        "artifact_cleanup_done",
+        deleted=result.deleted,
+        freed_bytes=result.freed_bytes,
+        failed=result.failed,
+    )
 
 
 def _tick() -> None:

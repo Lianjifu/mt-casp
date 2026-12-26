@@ -440,10 +440,6 @@ class Job(Base, TimestampMixin):
     batch_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("batches.id", ondelete="SET NULL"), nullable=True
     )
-    #: 所属工作流步骤。步骤推进靠这一列回找工作流。
-    workflow_step_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("workflow_steps.id", ondelete="SET NULL"), nullable=True
-    )
     template_version_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("template_versions.id"), nullable=False
     )
@@ -596,6 +592,19 @@ class Artifact(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
+    __table_args__ = (
+        # 同一尝试的同名同类产物只登记一次——Executor 重复回传不能产生重复行（API-32）。
+        # 用户上传的输入产物没有 attempt_id，不受这条约束。
+        Index(
+            "uq_artifacts_attempt_kind_filename",
+            "attempt_id",
+            "kind",
+            "filename",
+            unique=True,
+            postgresql_where=text("attempt_id IS NOT NULL"),
+        ),
+    )
+
 
 class TenantQuota(Base):
     """租户配额。上限值，会被管理员修改。"""
@@ -617,6 +626,34 @@ class TenantQuota(Base):
     max_core_hours_period: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
     period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TenantDispatchToken(Base):
+    """租户的调度令牌桶状态。
+
+    **份额状态必须跨进程共享**——多个 Scheduler 实例各算各的，
+    就没有"单租户不可独占队列"这回事（SCH-15）。
+    派发扣减令牌，超时按速率补充；桶空了的租户只能等。
+    """
+
+    __tablename__ = "tenant_dispatch_tokens"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: 当前可用令牌
+    tokens: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0)
+    #: 桶容量。令牌补充到上限就不再涨。
+    burst: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=10)
+    #: 每秒补充速率（令牌/秒）。按租户权重分配。
+    refill_rate: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=1)
+    #: 上次补充计算的基准时刻
+    last_refill_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -703,6 +740,13 @@ class ExecutorCommand(Base):
         JSONB, nullable=False, default=_empty_json, server_default=text("'{}'::jsonb")
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    #: 单调递增的命令序号。同一事务里下发的多条命令按它排序——
+    #: ``created_at`` 在同一事务内是相同的，靠它排序顺序不确定。
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("nextval('executor_commands_seq_seq')"),
+    )
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     available_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -1210,10 +1254,10 @@ Index(
     ExecutorCommand.status,
     ExecutorCommand.available_at,
 )
+Index("ix_executor_commands_cluster_seq", ExecutorCommand.cluster_id, ExecutorCommand.seq)
 Index("ix_batches_tenant_created", Batch.tenant_id, Batch.created_at.desc())
 Index("ix_batches_status", Batch.status)
 Index("ix_batch_jobs_job_id", BatchJob.job_id)
 Index("ix_jobs_batch_id", Job.batch_id)
 Index("ix_workflow_runs_tenant_created", WorkflowRun.tenant_id, WorkflowRun.created_at.desc())
 Index("ix_workflow_steps_job_id", WorkflowStep.job_id)
-Index("ix_jobs_workflow_step_id", Job.workflow_step_id)

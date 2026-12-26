@@ -2,6 +2,9 @@
 
 **用量是事实，计价是换算**——两套接口分开，
 但共用同一时间窗与过滤条件，保证"用量明细"与"成本明细"逐条对得上。
+
+**时间窗两端都含端点**——``from``/``to`` 传了就按闭区间过滤，
+汇总、明细、导出走同一套过滤入口（``UsageWindow``）。
 """
 
 from __future__ import annotations
@@ -16,11 +19,18 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from mtcasp.application.cost_service import estimate_from_records
 from mtcasp.application.storage_usage import current_storage_gb
-from mtcasp.application.usage_service import aggregate_usage
+from mtcasp.domain.resource.usage import UsageRecord
 from mtcasp.domain.tenant.rbac import Capability
-from mtcasp.infrastructure.db.usage_repositories import UsageRecordRepository
+from mtcasp.infrastructure.db.usage_repositories import UsageRecordRepository, UsageWindow
 from mtcasp.interfaces.api.deps import DbSession, TenantCtx, require_capability
-from mtcasp.interfaces.api.pagination import Page, decode_cursor, normalize_limit, paginate
+from mtcasp.interfaces.api.pagination import (
+    Cursor,
+    Page,
+    decode_cursor,
+    encode_cursor,
+    normalize_limit,
+    paginate,
+)
 from mtcasp.interfaces.api.schemas import (
     CostEstimateResponse,
     CostLineResponse,
@@ -48,6 +58,9 @@ CSV_COLUMNS = (
     "status",
 )
 
+#: 单次导出最多返回的行数——超出的部分靠游标继续取
+EXPORT_MAX_ROWS = 10_000
+
 
 def _parse_time(value: datetime | None) -> datetime | None:
     if value is None:
@@ -55,6 +68,16 @@ def _parse_time(value: datetime | None) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
+
+
+def _window(from_time: datetime | None, to_time: datetime | None) -> UsageWindow:
+    """把接口参数转成时间窗。**两端都含端点。**"""
+    return UsageWindow(start=_parse_time(from_time), end=_parse_time(to_time))
+
+
+def _cursor_of(item: UsageRecord) -> Cursor:
+    """用量流水的游标位置——按记录时刻排序。"""
+    return Cursor(created_at=item.recorded_at or datetime.min.replace(tzinfo=UTC), id=item.id)
 
 
 @router.get("", response_model=list[UsageGroupResponse])
@@ -66,23 +89,23 @@ def get_usage(
     to_time: datetime | None = Query(default=None, alias="to"),
     group_by: str = Query(default="PROJECT", pattern="^(PROJECT|JOB|MONTH)$"),
 ) -> list[UsageGroupResponse]:
-    """用量按维度分组。"""
-    start = _parse_time(from_time)
-    end = _parse_time(to_time)
-    totals = aggregate_usage(
-        session,
+    """用量按维度分组。
+
+    **作废的流水不计入汇总**——明细里仍能看到它，两边口径在这一处刻意不同。
+    """
+    window = _window(from_time, to_time)
+    repo = UsageRecordRepository(session)
+    totals = repo.aggregate(
         tenant_id=ctx.tenant_id,
         project_id=project_id,
-        period_start=start,
-        period_end=end,
+        window=window,
     )
     groups = _group_by(
         session,
         tenant_id=ctx.tenant_id,
         project_id=project_id,
         group_by=group_by,
-        period_start=start,
-        period_end=end,
+        window=window,
     )
     if not groups:
         # 没有明细时也回一条汇总——前端要显示总量
@@ -119,10 +142,11 @@ def list_usage_records(
     records = UsageRecordRepository(session).list_page(
         tenant_id=ctx.tenant_id,
         project_id=project_id,
+        window=_window(from_time, to_time),
         after=after,
         limit=size + 1,
     )
-    page = paginate(records, size, lambda item: item)
+    page = paginate(records, size, _cursor_of)
     return Page[UsageRecordResponse](
         items=[
             UsageRecordResponse(
@@ -195,18 +219,33 @@ def export_usage(
     project_id: uuid.UUID | None = Query(default=None),
     from_time: datetime | None = Query(default=None, alias="from"),
     to_time: datetime | None = Query(default=None, alias="to"),
+    cursor: str | None = Query(default=None),
 ) -> Response:
     """导出用量明细 CSV。
 
     **字段固定**——下游脚本按列名消费，不能每次变。
+
+    **一次最多导出 ``EXPORT_MAX_ROWS`` 行**——超出部分不静默丢弃：
+    响应头 ``X-Usage-Export-Truncated`` 标记是否截断，
+    ``X-Usage-Export-Next-Cursor`` 给出继续取的游标。
     """
+    after = None
+    if cursor:
+        position = decode_cursor(cursor)
+        after = (position.created_at, position.id)
     records = UsageRecordRepository(session).list_page(
-        tenant_id=ctx.tenant_id, project_id=project_id, limit=10_000
+        tenant_id=ctx.tenant_id,
+        project_id=project_id,
+        window=_window(from_time, to_time),
+        after=after,
+        limit=EXPORT_MAX_ROWS + 1,
     )
+    truncated = len(records) > EXPORT_MAX_ROWS
+    visible = records[:EXPORT_MAX_ROWS]
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(CSV_COLUMNS)
-    for item in records:
+    for item in visible:
         writer.writerow(
             [
                 item.recorded_at.isoformat() if item.recorded_at else "",
@@ -225,10 +264,19 @@ def export_usage(
                 item.status,
             ]
         )
+    headers = {
+        "Content-Disposition": 'attachment; filename="usage.csv"',
+        "X-Usage-Export-Count": str(len(visible)),
+        "X-Usage-Export-Limit": str(EXPORT_MAX_ROWS),
+        "X-Usage-Export-Truncated": "true" if truncated else "false",
+    }
+    if truncated and visible:
+        last = _cursor_of(visible[-1])
+        headers["X-Usage-Export-Next-Cursor"] = encode_cursor(last.created_at, last.id)
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="usage.csv"'},
+        headers=headers,
     )
 
 
@@ -238,27 +286,18 @@ def _group_by(
     tenant_id: uuid.UUID,
     project_id: uuid.UUID | None,
     group_by: str,
-    period_start: datetime | None,
-    period_end: datetime | None,
+    window: UsageWindow,
 ) -> list[UsageGroupResponse]:
     """按维度聚合用量明细。"""
-    from sqlalchemy import select
-
-    from mtcasp.infrastructure.db.models import UsageRecord as UsageRecordModel
-
-    stmt = select(UsageRecordModel).where(UsageRecordModel.tenant_id == tenant_id)
-    if project_id is not None:
-        stmt = stmt.where(UsageRecordModel.project_id == project_id)
-    if period_start is not None:
-        stmt = stmt.where(UsageRecordModel.recorded_at >= period_start)
-    if period_end is not None:
-        stmt = stmt.where(UsageRecordModel.recorded_at < period_end)
-    stmt = stmt.where(UsageRecordModel.status != "VOID")
-    models = list(session.execute(stmt).scalars().all())
+    records = UsageRecordRepository(session).list_charged(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        window=window,
+    )
 
     buckets: dict[str, dict[str, Any]] = {}
-    for model in models:
-        key = _dimension_key(model, group_by)
+    for item in records:
+        key = _dimension_key(item, group_by)
         bucket = buckets.setdefault(
             key,
             {
@@ -269,10 +308,10 @@ def _group_by(
                 "records": 0,
             },
         )
-        bucket["core_hours"] += float(model.core_hours or 0)
-        bucket["gpu_hours"] += float(model.gpu_hours or 0)
-        bucket["mem_gb_hours"] += float(model.mem_gb_hours or 0)
-        bucket["storage_gb_days"] += float(model.storage_gb_days or 0)
+        bucket["core_hours"] += float(item.core_hours or 0)
+        bucket["gpu_hours"] += float(item.gpu_hours or 0)
+        bucket["mem_gb_hours"] += float(item.mem_gb_hours or 0)
+        bucket["storage_gb_days"] += float(item.storage_gb_days or 0)
         bucket["records"] += 1
 
     return [
@@ -289,9 +328,9 @@ def _group_by(
     ]
 
 
-def _dimension_key(model: Any, group_by: str) -> str:
+def _dimension_key(item: UsageRecord, group_by: str) -> str:
     if group_by == "JOB":
-        return str(model.job_id)
+        return str(item.job_id)
     if group_by == "MONTH":
-        return model.recorded_at.strftime("%Y-%m") if model.recorded_at else ""
-    return str(model.project_id)
+        return item.recorded_at.strftime("%Y-%m") if item.recorded_at else ""
+    return str(item.project_id)

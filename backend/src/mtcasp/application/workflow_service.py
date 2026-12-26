@@ -252,7 +252,6 @@ def _submit_step(
             inputs=job_inputs,
             name=step.name,
             idempotency_key=step_idempotency_key(run.id, step.index),
-            workflow_step_id=record.id,
         ),
     )
     steps.set_job(

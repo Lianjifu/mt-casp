@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 #: 合法的参数名。只允许字母、数字、连字符与下划线。
@@ -22,6 +24,18 @@ _FLAG_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 
 #: 单个参数值的最大长度。超长一律拒绝，而不是截断。
 MAX_VALUE_LENGTH = 4096
+
+#: 输入占位符。捕获花括号里的内容，交给占位符替换逻辑判定。
+_PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]*)\}")
+
+#: 输入角色名里不允许出现的字符。
+#:
+#: 角色名本身不进 shell（它只是查表的键），但它来自用户提交的输入清单，
+#: 混进模板占位符后就没法一眼看出是什么了——限制成"看得懂的字符"更安全。
+_FORBIDDEN_ROLE_CHARS = frozenset(" \t\n\r\"'`$\\;&|<>(){}[]*?!~#")
+
+#: 输入目录的环境变量名。求解器可以自己遍历目录，而不必依赖模板占位符。
+INPUT_DIR_ENV = "MTCASP_INPUT_DIR"
 
 
 class ScriptRenderError(Exception):
@@ -100,6 +114,10 @@ class SbatchSpec:
     parameter_specs: tuple[ParameterSpec, ...] = ()
     #: 额外环境变量
     environment: dict[str, str] = field(default_factory=dict)
+    #: 输入目录的绝对路径（本次尝试的 ``input/`` 目录）
+    input_dir: str | None = None
+    #: 输入角色 → 文件名。模板里 ``{input:角色}`` 靠它找到具体文件
+    input_roles: dict[str, str] = field(default_factory=dict)
 
 
 def format_runtime(seconds: int) -> str:
@@ -135,6 +153,73 @@ def render_parameter_flags(
     return flags
 
 
+def render_input_placeholders(
+    text: str,
+    *,
+    input_dir: str | None,
+    role_files: Mapping[str, str],
+) -> str:
+    """替换文本里的输入占位符。
+
+    只认两种形式：
+
+    - ``{input_dir}`` → 输入目录的绝对路径
+    - ``{input:角色名}`` → 该角色对应输入文件的绝对路径
+
+    **其它 ``{...}`` 一律原样保留**——模板里的花括号可能有别的用途
+    （JSON 片段、求解器自己的占位符），乱替换会把模板改坏。
+
+    替换出来的路径**必须做 shell 转义**：文件名是用户给的，
+    带空格或 ``;`` 就是命令注入。
+
+    角色没在本次输入清单里出现时**报错**——静默替换成空串会让求解器
+    拿着空路径去跑，失败原因还查不到。
+    """
+    if not input_dir:
+        # 有占位符但没有输入目录——后面遇到占位符时报错
+        input_dir = ""
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name == "input_dir":
+            if not input_dir:
+                raise ScriptRenderError("模板引用了 {input_dir}，但本次提交没有输入目录")
+            return shlex.quote(input_dir)
+        if name.startswith("input:"):
+            role = name[len("input:") :]
+            if not _valid_role(role):
+                raise ScriptRenderError(f"输入角色名非法: {role}")
+            filename = role_files.get(role)
+            if filename is None:
+                raise ScriptRenderError(f"输入角色未在本次输入清单中声明: {role}")
+            if not input_dir:
+                raise ScriptRenderError(f"模板引用了 {{input:{role}}}，但本次提交没有输入目录")
+            return shlex.quote(_input_path(input_dir, filename))
+        # 不认识的占位符——保持字面量
+        return match.group(0)
+
+    return _PLACEHOLDER_PATTERN.sub(_replace, text)
+
+
+def _valid_role(role: str) -> bool:
+    """角色名是否可用。"""
+    if not role:
+        return False
+    return not any(char in _FORBIDDEN_ROLE_CHARS for char in role)
+
+
+def _input_path(input_dir: str, filename: str) -> str:
+    """输入文件的绝对路径。
+
+    **只取文件名**——与 PREPARE 落盘时的规则一致（``Path(filename).name``），
+    也挡住文件名里藏着的路径分隔符。
+    """
+    name = Path(str(filename)).name
+    if not name:
+        raise ScriptRenderError(f"输入文件名非法: {filename}")
+    return str(Path(input_dir) / name)
+
+
 def render_sbatch_script(spec: SbatchSpec, parameters: dict[str, Any]) -> str:
     """渲染完整的 sbatch 脚本。"""
     job_name = _safe_job_name(spec.job_name)
@@ -144,6 +229,17 @@ def render_sbatch_script(spec: SbatchSpec, parameters: dict[str, Any]) -> str:
     container_image = (
         _safe_token(spec.container_image, "容器镜像") if spec.container_image else None
     )
+
+    # 输入占位符先替换——路径转义之后才能拼进命令行
+    entry_arguments = tuple(
+        render_input_placeholders(argument, input_dir=spec.input_dir, role_files=spec.input_roles)
+        for argument in spec.entry_arguments
+    )
+
+    environment = dict(spec.environment)
+    if spec.input_dir:
+        # 求解器可以自己遍历输入目录，不必依赖模板占位符
+        environment[INPUT_DIR_ENV] = _safe_path(spec.input_dir)
 
     lines: list[str] = [
         "#!/bin/bash",
@@ -164,12 +260,12 @@ def render_sbatch_script(spec: SbatchSpec, parameters: dict[str, Any]) -> str:
 
     lines.extend(["", "set -euo pipefail", ""])
 
-    for key, value in sorted(spec.environment.items()):
+    for key, value in sorted(environment.items()):
         if not _FLAG_PATTERN.match(key):
             raise ScriptRenderError(f"环境变量名非法: {key}")
         lines.append(f"export {key}={shlex.quote(str(value))}")
 
-    if spec.environment:
+    if environment:
         lines.append("")
 
     if module_name:
@@ -179,9 +275,9 @@ def render_sbatch_script(spec: SbatchSpec, parameters: dict[str, Any]) -> str:
         lines.append(f"apptainer exec {shlex.quote(container_image)}")
 
     if binary_path:
-        command = [binary_path, *spec.entry_arguments]
-    elif spec.entry_arguments:
-        command = list(spec.entry_arguments)
+        command = [binary_path, *entry_arguments]
+    elif entry_arguments:
+        command = list(entry_arguments)
     else:
         raise ScriptRenderError("模板未提供可执行入口")
 

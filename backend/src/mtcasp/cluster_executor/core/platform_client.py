@@ -239,6 +239,29 @@ class PlatformClient:
         if response.status_code not in (200, 201):
             raise PlatformError(f"产物回传失败: {response.status_code} {response.text}")
 
+    def absolute_url(self, url: str) -> str:
+        """把相对地址补成绝对地址。
+
+        **预签名地址可能是 API 内部路径**（本地对象存储后端就是这样），
+        直接拿去下载会失败。
+        """
+        if url.startswith("http://") or url.startswith("https://"):
+            return url
+        return f"{self._base_url}{url}"
+
+    def request_input_urls(self, *, attempt_id: uuid.UUID) -> list[dict[str, Any]]:
+        """重新签发输入文件的下载地址。
+
+        **预签名 URL 会过期**——命令在队列里放久了，URL 就失效了。
+        失效时重新要一次，而不是把任务判死。
+        """
+        response = self._request("POST", f"/api/v1/executor/attempts/{attempt_id}/inputs")
+        if response.status_code != 200:
+            raise PlatformError(f"申请输入下载地址失败: {response.status_code} {response.text}")
+        body: dict[str, Any] = response.json()
+        items = body.get("items") or []
+        return [dict(item) for item in items]
+
     def close(self) -> None:
         """关闭连接。"""
         if self._owns_client:

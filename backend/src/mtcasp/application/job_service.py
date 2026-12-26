@@ -57,8 +57,6 @@ class SubmitJobCommand:
     idempotency_key: str = ""
     #: 所属批次。普通提交为空。
     batch_id: uuid.UUID | None = None
-    #: 所属工作流步骤。普通提交为空。
-    workflow_step_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +119,12 @@ def submit_job(
     )
     if template is None:
         raise NotFoundError("模板版本不存在")
-    _ensure_inputs_owned(session, tenant_id=tenant_id, inputs=command.inputs)
+    input_manifest = resolve_input_manifest(
+        session,
+        tenant_id=tenant_id,
+        project_id=command.project_id,
+        inputs=command.inputs,
+    )
     app_version = ApplicationRepository(session).get_version(template.application_version_id)
     if app_version is None:
         raise NotFoundError("软件版本不存在")
@@ -146,22 +149,13 @@ def submit_job(
         tenant_id=tenant_id,
         project_id=command.project_id,
         batch_id=command.batch_id,
-        workflow_step_id=command.workflow_step_id,
         template_version_id=command.template_version_id,
         application_version_id=template.application_version_id,
         status=JobStatus.CREATED.value,
         priority=command.priority,
         parameters=validation.parameters,
         resource_request=command.resource_request,
-        input_manifest=[
-            {
-                "role": item.role,
-                "artifact_id": str(item.artifact_id) if item.artifact_id else None,
-                "filename": item.filename,
-                "checksum_sha256": item.checksum_sha256,
-            }
-            for item in command.inputs
-        ],
+        input_manifest=input_manifest,
         env_snapshot={
             "application_version": app_version.version,
             "module_name": app_version.module_name,
@@ -344,23 +338,44 @@ def retry_job(
     return updated
 
 
-def _ensure_inputs_owned(
+def resolve_input_manifest(
     session: Session,
     *,
     tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
     inputs: tuple[JobInput, ...],
-) -> None:
-    """输入文件必须是本租户的产物。
+) -> list[dict[str, Any]]:
+    """校验输入产物并生成输入清单。
 
     **跨租户引用一律当不存在**——按 ID 猜别人的产物 ID 不该得到任何反馈。
+    跨项目同样拒绝：数据边界是项目。
+
+    **文件名与校验和以产物记录为准**，不接受客户端自报——
+    客户端报错了的校验和会让 Executor 拿着错的文件跑。
     """
+    from mtcasp.interfaces.api.errors import ValidationFailedError
+
     repo = ArtifactRepository(session)
+    manifest: list[dict[str, Any]] = []
     for item in inputs:
         if item.artifact_id is None:
-            continue
+            # 只给角色不给产物，等于让任务在没有输入的情况下跑起来——直接拒掉
+            raise ValidationFailedError(
+                "输入文件必须先上传并登记",
+                {"role": item.role, "filename": item.filename},
+            )
         record = repo.get(item.artifact_id)
-        if record is None or record.tenant_id != tenant_id:
+        if record is None or record.tenant_id != tenant_id or record.project_id != project_id:
             raise NotFoundError("输入文件不存在")
+        manifest.append(
+            {
+                "role": item.role,
+                "artifact_id": str(record.id),
+                "filename": record.filename,
+                "checksum_sha256": record.checksum_sha256,
+            }
+        )
+    return manifest
 
 
 def _issue_cancel_command(session: Session, *, job: Job) -> uuid.UUID | None:

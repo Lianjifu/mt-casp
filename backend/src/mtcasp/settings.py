@@ -118,6 +118,14 @@ class SchedulerConfig:
     enforce_pool_capacity: bool
     #: 批次默认并发上限
     default_batch_concurrency: int
+    #: 令牌桶容量：桶满时的令牌数（各租户一致）
+    token_bucket_burst: float
+    #: 令牌补充速率基准（令牌/秒，按权重 1 的租户算）
+    token_refill_rate: float
+    #: 租户权重基准：权重 = 配额并发数 / 该值
+    token_weight_base: float
+    #: 租户权重下限——权重再小的租户也不能完全拿不到令牌
+    token_weight_min: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +136,8 @@ class ReconcilerConfig:
     dispatch_stale_seconds: int
     collect_stale_seconds: int
     cluster_heartbeat_timeout_seconds: int
+    #: 保留期产物清理周期（秒）
+    retention_cleanup_interval_seconds: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,12 +229,22 @@ class Settings(BaseSettings):
     scheduler_enforce_pool_capacity: bool = True
     #: 批次并发上限的默认值（创建批次时没指定就用它）
     scheduler_default_batch_concurrency: int = 10
+    #: 令牌桶容量（桶满时的令牌数）。派发一个任务扣一个令牌。
+    scheduler_token_bucket_burst: float = 10.0
+    #: 令牌补充速率基准（令牌/秒）。实际速率 = 基准 × 租户权重。
+    scheduler_token_refill_rate: float = 5.0
+    #: 租户权重基准：权重 = 配额并发数 / 该值
+    scheduler_token_weight_base: float = 10.0
+    #: 租户权重下限
+    scheduler_token_weight_min: float = 0.1
 
     # 协调器
     reconciler_interval_seconds: float = 15.0
     reconciler_dispatch_stale_seconds: int = 120
     reconciler_collect_stale_seconds: int = 1800
     reconciler_cluster_heartbeat_timeout_seconds: int = 90
+    #: 保留期产物清理周期（秒）。到期产物由协调器按这个周期清。
+    reconciler_retention_cleanup_interval_seconds: int = 86_400
 
     # Executor
     executor_url: str = "http://localhost:8000"
@@ -246,6 +266,28 @@ class Settings(BaseSettings):
     def _cap_presign_expiry(cls, value: int) -> int:
         if value <= 0 or value > 900:
             raise ValueError("预签名 URL 有效期必须在 1~900 秒之间")
+        return value
+
+    @field_validator("scheduler_token_bucket_burst")
+    @classmethod
+    def _check_token_burst(cls, value: float) -> float:
+        # 派发一个任务扣一个令牌——桶容量小于 1 就永远派不出去
+        if value < 1:
+            raise ValueError("令牌桶容量不能小于 1")
+        return value
+
+    @field_validator("scheduler_token_refill_rate")
+    @classmethod
+    def _check_token_refill_rate(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("令牌补充速率不能为负")
+        return value
+
+    @field_validator("scheduler_token_weight_base")
+    @classmethod
+    def _check_token_weight_base(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("租户权重基准必须大于 0")
         return value
 
     @model_validator(mode="after")
@@ -346,6 +388,10 @@ class Settings(BaseSettings):
             snapshot_stale_seconds=self.scheduler_snapshot_stale_seconds,
             enforce_pool_capacity=self.scheduler_enforce_pool_capacity,
             default_batch_concurrency=self.scheduler_default_batch_concurrency,
+            token_bucket_burst=self.scheduler_token_bucket_burst,
+            token_refill_rate=self.scheduler_token_refill_rate,
+            token_weight_base=self.scheduler_token_weight_base,
+            token_weight_min=self.scheduler_token_weight_min,
         )
 
     @property
@@ -355,6 +401,7 @@ class Settings(BaseSettings):
             dispatch_stale_seconds=self.reconciler_dispatch_stale_seconds,
             collect_stale_seconds=self.reconciler_collect_stale_seconds,
             cluster_heartbeat_timeout_seconds=self.reconciler_cluster_heartbeat_timeout_seconds,
+            retention_cleanup_interval_seconds=self.reconciler_retention_cleanup_interval_seconds,
         )
 
     @property

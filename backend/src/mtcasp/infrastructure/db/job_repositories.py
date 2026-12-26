@@ -683,7 +683,6 @@ def _to_job(model: JobModel) -> Job:
         template_version_id=model.template_version_id,
         application_version_id=model.application_version_id,
         batch_id=model.batch_id,
-        workflow_step_id=model.workflow_step_id,
         status=JobStatus(model.status),
         priority=model.priority,
         parameters=dict(model.parameters or {}),

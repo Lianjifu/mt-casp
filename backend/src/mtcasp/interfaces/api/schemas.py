@@ -215,6 +215,43 @@ class ArtifactResponse(BaseModel):
     created_at: datetime | None = None
 
 
+class FileUploadUrlRequest(BaseModel):
+    """申请输入文件上传地址的请求。"""
+
+    project_id: uuid.UUID
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str | None = Field(default=None, max_length=255)
+    expires_seconds: int = Field(default=900, ge=60, le=900)
+
+
+class FileUploadUrlResponse(BaseModel):
+    """输入文件上传地址。"""
+
+    object_key: str
+    upload_url: str
+    expires_in: int
+
+
+class FileRegisterRequest(BaseModel):
+    """登记已上传的输入文件。"""
+
+    project_id: uuid.UUID
+    filename: str = Field(min_length=1, max_length=255)
+    object_key: str = Field(min_length=1, max_length=1024)
+    size_bytes: int = Field(ge=0)
+    checksum_sha256: str = Field(min_length=64, max_length=64)
+    content_type: str | None = Field(default=None, max_length=255)
+
+
+class FileRegisterResponse(BaseModel):
+    """登记结果。"""
+
+    artifact_id: uuid.UUID
+    filename: str
+    checksum_sha256: str
+    size_bytes: int
+
+
 class BatchDownloadRequest(BaseModel):
     """批量下载请求。"""
 

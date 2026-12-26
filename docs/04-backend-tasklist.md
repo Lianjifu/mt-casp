@@ -916,15 +916,134 @@ Executor 用同一条上报通道回答。
 - compose 的 Postgres 宿主机端口可配（`POSTGRES_HOST_PORT`，默认 5433，避开本机常用的 5432）。
 - 上述取舍记录在 README 的 ADR-4。
 
-## 7. 下一步
+## 7. B0–B8 复核结论与 B9 收口计划（2026-12-26）
 
-B1~B8 均已落地并通过验证（各批次小节见上）。接下来：
+### 7.0 复核方法与术语
 
-1. **补齐输入文件准备**——设计文档 §6.1 要求 Executor 按 `PREPARE` 命令把输入文件拉进工作目录并校验 sha256。
-   Executor 侧只实现了「从集群本地路径复制」，平台从不下发 `PREPARE` 命令，Executor 也不会从对象存储下载——
-   带输入文件的任务会在没有输入的情况下运行。这是当前最大的功能缺口。
-2. **前端并行开工**——契约已导出（`backend/openapi.json`，71 个路径），可据此生成类型与 Mock。
-3. **接真实集群**——Executor 目前只在假集群上验证过。
-4. **测试补齐**（按需）——隔离用例集（TST-09）、性能基线、恢复演练、解析器基准。
+复核不采信既有结论，逐条把任务清单的 DoD 与代码实现对照，结论以代码为准。
+本节新增的概念按项目术语约定显式区分：
 
-尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未建隔离用例集与 TST-10~12。
+| 术语 | 代码标识 | 明确不是什么 |
+| --- | --- | --- |
+| **输入产物** | `artifacts.kind = INPUT` | 不是「执行产物」（`OUTPUT`/`LOG`/`CHECKPOINT`），也不是任务参数 |
+| **执行产物** | `artifacts.kind ∈ {OUTPUT, LOG, CHECKPOINT}` | 不是输入产物；由 Executor 采集回传，不经用户上传 |
+| **输入清单** | `jobs.input_manifest`（JSONB） | 不是文件本身；只记录输入产物的标识与校验和 |
+| **PREPARE 命令** | `executor_commands.command_type = PREPARE` | 不是 SUBMIT 命令的别名；只负责把输入产物落到工作目录 |
+| **产物记录** | `artifacts` 表的一行 | 不是对象存储里的字节；记录指向 `object_key` |
+
+### 7.1 复核发现（9 处与「已完成」不符）
+
+| # | 涉及任务 | 复核结论 | 证据 |
+| --- | --- | --- | --- |
+| F1 | EXE-09 / RUN | **输入准备根本没接通**：平台从不下发 `PREPARE`（只发 SUBMIT/CANCEL/SYNC/COLLECT）；Executor 的 PREPARE 只能从集群本地路径复制，而 SUBMIT 路径压根不准备输入 → 带输入文件的任务在**没有输入**的情况下运行 | `dispatch_service.py:325`（只发 SUBMIT）、`command_executor.py:141`（SUBMIT 不准备输入）、`command_executor.py:247`（PREPARE 读 `source_path`） |
+| F2 | API-09 | **用户没有上传入口**：`files` 路由只有预签名 GET/PUT，唯一签发 `presign_put` 的是 Executor 端点 → 用户无法上传输入文件，`JobInput.artifact_id` 只能引用 Executor 产出的产物 | `routers/files.py`（无上传端点）、`routers/executor.py:133`（唯一签发点） |
+| F3 | API-17 | **产物回传不幂等**：`artifacts` 无唯一约束，`create` 恒为 INSERT → 重复回传产生重复行。**且越权**：`upload-url`/`artifacts` 端点不校验 `attempt.cluster_id`（其余端点都校验）→ 任一 Executor 令牌可为任意 attempt 登记产物 | `artifact_repositories.py:44`、`models.py:556`、`executor.py:127`、对比 `executor.py:253` |
+| F4 | ADR-3 五层判定 | **归档校验不参与成功判定**：校验和不符的产物仍可判 SUCCEEDED；对象读不出被静默跳过 → 判定层缺一环 | `artifact_service.py:248`（返回 status 不看归档结论）、`artifact_service.py:299`（跳过读不出的对象） |
+| F5 | API-14 | **用量导出存在但时间窗失效**：`from`/`to` 被接收却不下推到查询；明细接口无时间过滤；汇总接口有过滤 → 汇总与明细口径互相打架 | `usage.py:196`（收下不传）、`usage_repositories.py:116`（无时间条件）、`usage.py:250`（汇总有过滤） |
+| F6 | SCH-05 | **令牌桶从未生效**：`TokenBucketState`/`has_token` 是死代码；实际用的是静态 `max_concurrent_jobs`（不扣减、不补充）→ 「单租户不可独占」这条承诺没有实现 | `scheduler_policy.py:23`（无调用方）、`scheduler_service.py:291`（用 max 而非剩余额度） |
+| F7 | DB-14 | **保留清理从未接线**：`cleanup_expired_artifacts` 只被测试调用，生产代码无调用方 → 过期产物永不清理 | `retention_service.py:41` |
+| F8 | 循环外键 | `jobs.workflow_step_id` **只写不读**，迁移注释称其为「回找工作流的唯一入口」不实；回找实际走 `workflow_steps.job_id` | `models.py:444` ↔ `models.py:1109`、`migrations/versions/0012_workflows.py:13`、`workflow_repositories.py:153` |
+| F9 | OBS-01 | `TICK_SECONDS` 定义后从未被观测 → 调度器 tick 指标实际不存在，与「指标清单与文档一一对应」不符 | `metrics.py:66`（无 observe 调用方） |
+
+### 7.2 B9 收口批次（按依赖排序）
+
+B9 的目标只有一个：**把「声称完成但实际没接上」的部分接上**。
+不新增能力，不做压测与演练，不铺测试矩阵。
+
+| ID | 任务 | 产物 | 依赖 | 估算 | DoD |
+| --- | --- | --- | --- | --- | --- |
+| API-30 | 用户侧输入文件上传入口（预签名直传 + 登记输入产物） | `routers/files.py`、`routers/artifacts.py` | — | 1.5 | 用户上传后拿到 `artifact_id`（`kind=INPUT`），提交任务可引用；跨租户不可见 |
+| EXE-17 | Executor 从对象存储下载输入文件并校验 sha256 | `cluster_executor/core/input_downloader.py` | API-30 | 1.5 | PREPARE 命令可下载并落盘；校验和不符即失败，不落半截文件 |
+| SCH-14 | 派发时下发 PREPARE 命令（在 SUBMIT 之前） | `application/dispatch_service.py` | EXE-17 | 1.0 | 有输入的任务派发时同时产生 PREPARE 与 SUBMIT，PREPARE 排在前面；无输入的任务不发 PREPARE |
+| API-31 | 输入下载 URL 续签端点（预签名过期后重发） | `routers/executor.py` | EXE-17 | 0.5 | URL 过期可重新签发；只能给自己集群的 attempt 签 |
+| RUN-17 | 把输入目录交给求解器（模板可见输入路径） | `adapters/sbatch_script.py`、`domain/application/validation.py` | EXE-17 | 1.0 | 脚本导出 `MTCASP_INPUT_DIR`；模板 `entry_arguments` 可用 `{input:角色}` 占位 |
+| API-32 | 产物回传幂等 + Executor 越权校验 | `artifact_repositories.py`、`routers/executor.py`、迁移 `0013` | — | 1.0 | 重复回传不产生重复行；跨集群登记返回 404 |
+| RUN-18 | 归档校验纳入成功判定（补齐 ADR-3 第五层的缺口） | `application/artifact_service.py` | API-32 | 1.0 | 校验和不符或对象读不出 → 判失败并记原因，不进 SUCCEEDED |
+| API-33 | 用量接口时间窗真正生效 | `routers/usage.py`、`usage_repositories.py` | — | 1.0 | `from`/`to` 下推到查询；汇总与明细同一时间窗 |
+| SCH-15 | 令牌桶落库并真正生效 | 新表 + `scheduler_policy.py`、`scheduler_service.py` | — | 1.5 | 份额状态跨实例共享；派发扣减、超时补充；单租户不可独占队列 |
+| DB-30 | 去掉 `jobs.workflow_step_id` 循环外键 | 迁移 `0013`、`models.py` | — | 0.5 | alembic 无循环告警；回找工作流统一走 `workflow_steps.job_id` |
+| REC-13 | 保留清理接入定时流程 | `entrypoints/reconciler.py` | — | 0.5 | 过期产物被实际清理，不只存在于代码里 |
+| OBS-06 | 调度器 tick 指标真正观测 | `observability/metrics.py`、`scheduler_service.py` | — | 0.5 | `mtcasp_scheduler_tick_seconds` 真的被发出 |
+| SEC-07 | 跨租户越权常驻用例（写 / 取消 / 下载 / 引用文件） | `tests/security/` | API-30 | 1.5 | 四类越权路径都有常驻用例，全部 404/403 |
+
+**合计约 13 人日**（不含既有测试集的回归确认）。
+
+### 7.3 B9 明确不做
+
+| 项 | 原因 |
+| --- | --- |
+| 压测基线（TST-10）、恢复演练（TST-11）、解析器基准（TST-12） | 需要专用环境与基准算例，收益低于成本，交由用户定夺 |
+| 令牌桶的多实例压测 | 落库后多实例正确性靠代码保证，压测另行安排 |
+| 前端（F 系列） | 不在后端范围内 |
+| 接真实集群 | 依赖 HPC 运维提供环境 |
+
+### 7.4 B9 实施结果（2026-12-26）
+
+B9 的 13 项任务全部落地并通过验证。
+
+| ID | 状态 | 产物 |
+| --- | --- | --- |
+| API-30 | ✅ 已验证 | `routers/files.py`：`POST /api/v1/files/upload-url` + `POST /api/v1/files`，用户可上传并登记输入产物（`kind=INPUT`） |
+| EXE-17 | ✅ 已验证 | `cluster_executor/core/input_downloader.py`：下载 → 落临时文件 → 校验 sha256 → 落位；地址过期自动续签重试 |
+| SCH-14 | ✅ 已验证 | `application/dispatch_service.py`：有输入时同时下发 PREPARE 与 SUBMIT；迁移 `0014_command_seq` 加单调序号保证 PREPARE 在前 |
+| API-31 | ✅ 已验证 | `routers/executor.py`：`POST /api/v1/executor/attempts/{id}/inputs` 重新签发下载地址 |
+| RUN-17 | ✅ 已验证 | `adapters/sbatch_script.py`：`{input_dir}` / `{input:角色}` 占位符（路径经 `shlex.quote` 转义）+ `MTCASP_INPUT_DIR` 环境变量 |
+| API-32 | ✅ 已验证 | 产物唯一索引（`attempt_id, kind, filename`）+ `ArtifactRepository.register` 幂等；Executor 端点补 `attempt.cluster_id` 归属校验 |
+| RUN-18 | ✅ 已验证 | `application/artifact_service.py`：归档校验提前到解析之前，读不出/校验和不符 → 判失败并记原因；失败类别归 `ARCHIVE`（只重试归档不重算） |
+| API-33 | ✅ 已验证 | `routers/usage.py` + `usage_repositories.py`：`from`/`to` 下推到查询，汇总与明细同一时间窗；导出超限显式告知并给续取游标 |
+| SCH-15 | ✅ 已验证 | 新表 `tenant_dispatch_tokens` + `token_repositories.py`：补充与扣减在行锁下做，权重按配额并发数推导，派发失败退还令牌 |
+| DB-30 | ✅ 已验证 | 迁移 `0013_b9_closure` 去掉 `jobs.workflow_step_id`，回找工作流统一走 `workflow_steps.job_id`，alembic 不再报循环 |
+| REC-13 | ✅ 已验证 | `entrypoints/reconciler.py` 周期调用 `cleanup_expired_artifacts`；失败只记日志、不影响对账主循环 |
+| OBS-06 | ✅ 已验证 | `scheduler_service.run_tick` 用 `perf_counter` 计时并 observe `mtcasp_scheduler_tick_seconds` |
+| SEC-07 | ✅ 已验证 | `tests/security/test_cross_tenant.py`：读 / 写 / 取消 / 重试 / 下载 / 引用文件六条越权路径常驻用例 |
+
+**验证结果**（本机实测，PostgreSQL 16 容器）
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check .` | All checks passed |
+| `ruff format --check .` | 237 files already formatted |
+| `mypy`（strict） | Success: no issues found in 144 source files |
+| `pytest`（全量，含集成与端到端） | **599 passed**（B8 时为 533） |
+| `alembic downgrade 0012_workflows` → `upgrade head` | 往返成功 |
+| `alembic check` | No new upgrade operations detected |
+| 文档 DDL 对照 | 文档与实现一致（核对 40 张表） |
+| OpenAPI 契约 | **74 个路径**（B8 时为 71），已入库 `backend/openapi.json` |
+
+**B9 期间发现并修复的缺陷**
+
+91. 输入文件准备整条链路没接通——平台从不下发 PREPARE，Executor 也不会从对象存储下载，
+    带输入的任务在**没有输入**的情况下运行。已按「用户上传 → 登记 → PREPARE 下载 → 校验 →
+    输入就位才提交」打通。
+92. 用户没有上传入口：`files` 路由只有预签名 GET/PUT，唯一的 `presign_put` 签发者是
+    Executor 端点 → 用户根本无法上传输入文件。已补用户侧上传与登记端点。
+93. 产物回传不幂等：`artifacts` 无唯一约束，重复回传产生重复行。已加部分唯一索引
+    （`attempt_id IS NOT NULL` 时生效，用户上传的输入产物不受影响）。
+94. Executor 的 `upload-url` 与 `artifacts` 端点不校验 `attempt.cluster_id`（其余端点都校验）
+    → 任一集群令牌可为任意尝试登记产物。已补归属校验。
+95. 归档校验不参与成功判定：校验和不符的产物仍可判 SUCCEEDED，读不出的对象被静默跳过。
+    已把校验提前到解析之前，失败即判失败并归 `ARCHIVE` 类别。
+96. 用量接口时间窗形同虚设：`from`/`to` 收下不传，明细无过滤，汇总与明细口径打架。
+    已统一到一处时间过滤入口。
+97. 令牌桶从未生效：`TokenBucketState`/`has_token` 是死代码，实际用的是静态并发配额。
+    已落库并按权重补充、派发扣减、失败退还。
+98. 保留清理没有接线：过期产物在生产里永远不会被清理。已接入 Reconciler 定时流程。
+99. `jobs.workflow_step_id` 与 `workflow_steps.job_id` 互为外键形成循环，且只写不读，
+    迁移注释称其为「回找工作流的唯一入口」不实。已删列。
+100. 命令按 `created_at` 排序，而同一事务内插入的两条命令时间戳相同 → PREPARE 与 SUBMIT
+    的先后顺序不确定。已加单调序号 `executor_commands.seq`。
+101. 输入清单里的文件名与校验和由客户端自报 → 客户端报错校验和会让 Executor 拿着错文件跑。
+    已改为以产物记录为准。
+102. 只给输入角色、不给产物 ID 的提交被静默接受（等于任务没有输入）→ 已直接拒绝（422）。
+103. 跨租户引用别的项目里的产物曾只校验租户 → 已加项目校验。
+
+## 8. 下一步
+
+B1~B8 已落地；B0–B8 复核发现的 9 处缺口已由 B9 收口（见第 7 节，13 项全部落地并验证）。
+接下来：
+
+1. **前端并行开工**——契约已导出（`backend/openapi.json`），可据此生成类型与 Mock。
+2. **接真实集群**——Executor 目前只在假集群上验证过。
+3. **测试补齐**（按需）——性能基线、恢复演练、解析器基准。
+
+尚未做：未在任务管理系统中建条目、未做性能压测、未接真实集群、未做恢复演练与解析器基准。

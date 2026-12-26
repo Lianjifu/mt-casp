@@ -61,7 +61,10 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["job_id"], ["jobs.id"], name=op.f("fk_result_summaries_job_id_jobs"), ondelete="CASCADE"
+            ["job_id"],
+            ["jobs.id"],
+            name=op.f("fk_result_summaries_job_id_jobs"),
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["project_id"],

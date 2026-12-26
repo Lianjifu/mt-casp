@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -147,8 +148,43 @@ def _login(client: TestClient, email: str, tenant_id: Any) -> dict[str, str]:
     }
 
 
+def _upload_input(
+    client: TestClient, workspace: dict[str, Any], filename: str, content: bytes
+) -> str:
+    """走真实上传链路登记一个输入产物，返回产物 ID。
+
+    **先申请预签名地址再直传**——与前端走的路径一致。
+    """
+    headers = _login(client, "admin@example.com", workspace["tenant_id"])
+    url_response = client.post(
+        "/api/v1/files/upload-url",
+        json={"project_id": str(workspace["project_id"]), "filename": filename},
+        headers=headers,
+    )
+    assert url_response.status_code == 200, url_response.text
+    body = url_response.json()
+
+    put_response = client.put(body["upload_url"], content=content)
+    assert put_response.status_code == 201, put_response.text
+
+    register = client.post(
+        "/api/v1/files",
+        json={
+            "project_id": str(workspace["project_id"]),
+            "filename": filename,
+            "object_key": body["object_key"],
+            "size_bytes": len(content),
+            "checksum_sha256": hashlib.sha256(content).hexdigest(),
+        },
+        headers=headers,
+    )
+    assert register.status_code == 201, register.text
+    return str(register.json()["artifact_id"])
+
+
 def _submit(client: TestClient, workspace: dict[str, Any], key: str) -> str:
     headers = _login(client, "admin@example.com", workspace["tenant_id"])
+    artifact_id = _upload_input(client, workspace, "POSCAR", b"POSCAR CONTENT")
     response = client.post(
         "/api/v1/jobs",
         json={
@@ -156,7 +192,7 @@ def _submit(client: TestClient, workspace: dict[str, Any], key: str) -> str:
             "template_version_id": str(workspace["template_id"]),
             "parameters": {"encut": 520},
             "resource_request": {"cpu_cores": 8, "mem_mb": 16_384},
-            "inputs": [{"role": "structure", "filename": "POSCAR"}],
+            "inputs": [{"role": "structure", "artifact_id": artifact_id, "filename": "POSCAR"}],
             "idempotency_key": key,
         },
         headers=headers,
@@ -172,7 +208,7 @@ def _platform_client(client: TestClient, executor_token: str, cluster_id: Any) -
     走的是真实的路由与依赖，只是不经过网络。
     """
     return PlatformClient(
-        base_url="http://platform",
+        base_url="http://testserver",
         cluster_id=str(cluster_id),
         token=executor_token,
         timeout_seconds=30.0,
@@ -196,6 +232,7 @@ def _executor(
         platform=platform,
         workspace_root=str(tmp_path / "workspace"),
         receipt_lookup_timeout_seconds=0,
+        download_client=client,
     )
     return executor, store
 
@@ -203,16 +240,17 @@ def _executor(
 def _execute_next(
     executor: CommandExecutor, cluster: FakeSlurmCluster, client: TestClient
 ) -> uuid.UUID:
-    """拉一条命令并执行。
+    """拉一批命令并按顺序执行。
 
     走真实 HTTP——Executor 拉命令与回执都过平台接口。
+    **一批里的命令必须按平台下发的顺序执行**：带输入的任务先 PREPARE 再 SUBMIT。
     """
     platform = executor._platform
     commands = platform.pull_commands()
     assert commands, "平台没有下发命令"
-    command = commands[0]
-    executor.execute(command.id, command.command_type, command.payload)
-    return command.id
+    for command in commands:
+        executor.execute(command.id, command.command_type, command.payload)
+    return commands[-1].id
 
 
 # ---- 全链路 ----

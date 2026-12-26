@@ -403,6 +403,16 @@ CREATE TABLE tenant_quotas (
   PRIMARY KEY (tenant_id, scope_type, scope_id)
 );
 
+-- 调度令牌桶：份额状态跨 Scheduler 实例共享（单租户不可独占队列）
+CREATE TABLE tenant_dispatch_tokens (
+  tenant_id     uuid PRIMARY KEY REFERENCES tenants(id),
+  tokens        numeric NOT NULL DEFAULT 0,   -- 当前可用令牌
+  burst         numeric NOT NULL DEFAULT 10,  -- 桶容量
+  refill_rate   numeric NOT NULL DEFAULT 1,   -- 每秒补充速率
+  last_refill_at timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
 -- 配额预占：调度派发前原子写入，作业确认终止后释放
 CREATE TABLE resource_reservations (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -439,7 +449,6 @@ CREATE TABLE jobs (
   tenant_id     uuid NOT NULL REFERENCES tenants(id),
   project_id    uuid NOT NULL REFERENCES projects(id),
   batch_id      uuid REFERENCES batches(id),
-  workflow_step_id uuid REFERENCES workflow_steps(id),
   template_version_id uuid NOT NULL REFERENCES template_versions(id),
   application_version_id uuid NOT NULL REFERENCES application_versions(id),
   status        text NOT NULL,
@@ -612,6 +621,9 @@ CREATE TABLE artifacts (
 );
 CREATE INDEX ON artifacts (job_id, kind);
 CREATE INDEX ON artifacts (tenant_id, project_id, created_at DESC);
+-- 幂等：同一尝试的同名同类产物只登记一次（Executor 重复回传不产生重复行）
+CREATE UNIQUE INDEX uq_artifacts_attempt_kind_filename ON artifacts (attempt_id, kind, filename)
+  WHERE attempt_id IS NOT NULL;
 -- 检索索引：JSONB 条件检索 + 文件名模糊匹配
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE INDEX ix_artifacts_metadata_gin ON artifacts USING GIN (metadata jsonb_path_ops);
@@ -771,6 +783,7 @@ CREATE TABLE executor_commands (
   job_id        uuid REFERENCES jobs(id),
   payload       jsonb NOT NULL,
   status        text NOT NULL DEFAULT 'PENDING', -- PENDING|ACKED|DONE|FAILED
+  seq           bigint NOT NULL DEFAULT nextval('executor_commands_seq_seq'), -- 单调序号，按它领取
   result        jsonb,
   available_at  timestamptz NOT NULL DEFAULT now(),
   lease_until   timestamptz,
@@ -1063,6 +1076,7 @@ GET    /metrics                Prometheus 指标（队列深度、派发结果�
 
 ```
 POST   /api/v1/files/upload-url            申请预签名直传 URL（大文件不经过平台）
+POST   /api/v1/files                        登记已上传的输入文件（返回产物 ID，任务按它引用）
 GET    /api/v1/artifacts?project_id=&kind=&metadata=&q=&from=&to=&cursor=
                                            科研数据检索（§2.7 的 L1 元数据过滤 + L2 文件名模糊）
 GET    /api/v1/artifacts/{artifact_id}      文件详情（含元数据与校验和）
@@ -1079,6 +1093,7 @@ POST   /api/v1/executor/commands/{id}/ack      命令回执
 POST   /api/v1/executor/attempts/{id}/submit   提交 Slurm 后回写 external_job_id
 POST   /api/v1/executor/attempts/{id}/status   状态上报
 POST   /api/v1/executor/attempts/{id}/usage    调度器记账上报（sacct 核时/卡时/内存）
+POST   /api/v1/executor/attempts/{id}/inputs    重新签发输入文件下载地址（预签名过期时）
 POST   /api/v1/executor/artifacts/upload-url   申请预签名上传 URL
 POST   /api/v1/executor/artifacts              产物元数据回传（校验和）
 ```
@@ -1191,9 +1206,16 @@ score = w_pool * pool_weight_norm
 - 允许有限跳过（`max_skip = 3`）：连续 3 次因配额/资源被拒后，向下顺延取下一个候选；仍不可行则 job 进入 `RETRY_WAIT` 并延后重试。
 - 空闲资源可借用，但**不得突破硬配额**（软上限可临时上浮 ≤10%，在 `scheduler_borrow_percent` 配置）。
 
-**单实例期的令牌近似**：令牌桶状态跨进程持久化需要独立表；单实例部署下用租户的
-剩余并发额度近似——租户额度越多份额越高，效果与令牌桶一致。令牌桶的领域模型
-（补充、消耗、排序）已按独立状态实现，多实例部署时只需把状态换成落库。
+**令牌桶状态落库**（`tenant_dispatch_tokens`，SCH-15）：份额状态必须跨实例共享——
+多个 Scheduler 各算各的就谈不上公平。补充与扣减都在行锁（`FOR UPDATE`）下做，
+否则两个实例同时补充等于速率翻倍、同时扣减等于同一个令牌用两次。
+
+- 桶按租户维护，容量（burst）与补充速率可配置；**补充速率按租户权重放大**，
+  权重从配额里的 `max_concurrent_jobs` 推导——配额大的租户补充得快，
+  小租户自然让路。
+- 派发前扣令牌；派发没成（配额不足、退避）把令牌还回去。
+- 桶空的租户本轮不派发，任务留在队列里等补充——**不判失败**。
+- 排序仍是优先级优先、同优先级内按 `tokens / 需求`；令牌不足让路的排在同优先级末尾。
 
 ### 5.5 三重上限（SCH-07）
 
@@ -1248,6 +1270,8 @@ score = w_pool * pool_weight_norm
 
 - **资源发现**：周期采集 `sinfo` / `scontrol show nodes` / `squeue` 聚合队列 → 上报快照。
 - **输入准备**：按 `executor_commands(PREPARE)` 拉取输入文件到工作目录，校验 sha256。
+  平台派发时把任务的输入清单解析成**输入描述**（角色、文件名、校验和、预签名下载地址），
+  先下发 PREPARE 再下发 SUBMIT；Executor 下载后校验，**校验不过或没就位就不提交**。
 - **提交**：按模板生成 sbatch 脚本 → `sbatch --parsable` → 回写 `external_job_id`。
 - **状态同步**：`squeue` + `sacct` 查询 → 上报。
 - **取消**：`scancel`。
@@ -1295,6 +1319,16 @@ module load {module_name}
 - Executor 执行后 `POST /api/v1/executor/commands/{id}/ack` 回传结果；失败命令 `FAILED` + 错误信息，由平台决定重试。
 - 命令幂等：Executor 记录已处理的 `command_id`，重复下发不重复执行（除 CANCEL 幂等天然安全）。
 - 大文件不走 HTTP：Executor 向平台申请预签名 URL，直传对象存储，完成后回调元数据 + sha256。
+
+**命令顺序**：一次派发可能同时产生 PREPARE 与 SUBMIT 两条命令，
+命令按单调序号 `executor_commands.seq` 领取，**PREPARE 必然排在 SUBMIT 之前**。
+预签名下载地址有效期 ≤15 min，命令在队列里放久了会失效——
+Executor 收到 403 时调用 `POST /api/v1/executor/attempts/{id}/inputs` 重新签发。
+
+**输入文件怎么进平台**：用户先 `POST /api/v1/files/upload-url` 拿预签名地址，
+直传对象存储，再 `POST /api/v1/files` 登记成输入产物（`kind=INPUT`），
+提交任务时用产物 ID 引用。**只给角色不给产物 ID 一律拒绝**——
+那等于让任务在没有输入的情况下跑。
 
 **已实现的端点**：
 

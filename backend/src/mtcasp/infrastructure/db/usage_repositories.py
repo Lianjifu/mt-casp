@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -30,6 +31,32 @@ from mtcasp.infrastructure.db.models import (
     UsageRecord as UsageRecordModel,
 )
 from mtcasp.infrastructure.db.repositories import flush_or_duplicate
+
+
+@dataclass(frozen=True, slots=True)
+class UsageWindow:
+    """用量查询的时间窗。
+
+    **两端都含端点**——``start`` 对应 ``recorded_at >= start``，
+    ``end`` 对应 ``recorded_at <= end``；某一侧为空表示这一侧不限。
+    """
+
+    start: datetime | None = None
+    end: datetime | None = None
+
+
+def apply_usage_window(stmt: Select[Any], window: UsageWindow | None) -> Select[Any]:
+    """把时间窗套到用量查询上。
+
+    **唯一的过滤入口**——汇总、明细、导出都走它，窗口口径才不会各说各话。
+    """
+    if window is None:
+        return stmt
+    if window.start is not None:
+        stmt = stmt.where(UsageRecordModel.recorded_at >= window.start)
+    if window.end is not None:
+        stmt = stmt.where(UsageRecordModel.recorded_at <= window.end)
+    return stmt
 
 
 class UsageRecordRepository:
@@ -119,15 +146,20 @@ class UsageRecordRepository:
         tenant_id: uuid.UUID,
         project_id: uuid.UUID | None = None,
         status: str | None = None,
+        window: UsageWindow | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
     ) -> list[UsageRecord]:
-        """按 (recorded_at, id) 游标翻页。"""
+        """按 (recorded_at, id) 游标翻页。
+
+        ``window`` 限定时间范围，**两端都含端点**。
+        """
         stmt: Select[Any] = select(UsageRecordModel).where(UsageRecordModel.tenant_id == tenant_id)
         if project_id is not None:
             stmt = stmt.where(UsageRecordModel.project_id == project_id)
         if status is not None:
             stmt = stmt.where(UsageRecordModel.status == status)
+        stmt = apply_usage_window(stmt, window)
         if after is not None:
             recorded_at, record_id = after
             stmt = stmt.where(
@@ -141,11 +173,38 @@ class UsageRecordRepository:
         models = self._session.execute(stmt).scalars().all()
         return [_to_usage(model) for model in models]
 
+    def list_charged(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_id: uuid.UUID | None = None,
+        window: UsageWindow | None = None,
+    ) -> list[UsageRecord]:
+        """窗内的计费流水。
+
+        **作废的不算**——冲正过的记录不该出现在汇总里。
+        """
+        stmt: Select[Any] = select(UsageRecordModel).where(UsageRecordModel.tenant_id == tenant_id)
+        if project_id is not None:
+            stmt = stmt.where(UsageRecordModel.project_id == project_id)
+        stmt = stmt.where(UsageRecordModel.status != "VOID")
+        stmt = apply_usage_window(stmt, window)
+        stmt = stmt.order_by(UsageRecordModel.recorded_at, UsageRecordModel.id)
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_usage(model) for model in models]
+
     def aggregate(
-        self, *, tenant_id: uuid.UUID, project_id: uuid.UUID | None = None
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        project_id: uuid.UUID | None = None,
+        window: UsageWindow | None = None,
     ) -> dict[str, float]:
-        """按维度聚合用量。周期配额与成本估算都用它。"""
-        stmt = select(
+        """按维度聚合用量。周期配额与成本估算都用它。
+
+        ``window`` 与明细查询共用同一个时间窗口径。
+        """
+        stmt: Select[Any] = select(
             func.coalesce(func.sum(UsageRecordModel.core_hours), 0),
             func.coalesce(func.sum(UsageRecordModel.gpu_hours), 0),
             func.coalesce(func.sum(UsageRecordModel.mem_gb_hours), 0),
@@ -156,6 +215,7 @@ class UsageRecordRepository:
             stmt = stmt.where(UsageRecordModel.project_id == project_id)
         # 已作废的流水不计费
         stmt = stmt.where(UsageRecordModel.status != "VOID")
+        stmt = apply_usage_window(stmt, window)
         core, gpu, mem, storage, count = self._session.execute(stmt).one()
         return {
             "core_hours": float(core),

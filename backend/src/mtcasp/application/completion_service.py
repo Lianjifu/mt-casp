@@ -267,6 +267,9 @@ def _failure_category(outcome: ProcessOutcome) -> FailureCategory:
     """按解析结论归类失败。"""
     from mtcasp.domain.enums import ComputationStatus
 
+    if outcome.failure_category is not None:
+        # 归档类失败已经定性了——只重试归档，不重算
+        return outcome.failure_category
     if outcome.status == ComputationStatus.NOT_CONVERGED:
         return FailureCategory.NOT_CONVERGED
     if outcome.status == ComputationStatus.INVALID:

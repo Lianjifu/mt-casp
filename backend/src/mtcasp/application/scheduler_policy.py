@@ -5,10 +5,14 @@
 
 令牌桶按租户维护，每个租户有独立的令牌数与容量；
 调度时**先按优先级、同优先级内再按 ``tokens / 需求``** 排序取任务，
-令牌不足的租户本轮让路。
+令牌不足的租户本轮让路——它排在同优先级队列的后面，
+桶空了还拿不到令牌的，本轮直接不派发（任务留在队列里等补充）。
 
 **优先级压过公平性**（SCH-08）——高优先级任务必须先于普通任务被领取；
 份额只决定同优先级里的先后，避免单个租户独占队列。
+
+桶状态是**落库共享**的（SCH-15）——多个调度器实例各算各的，
+就没有公平性可言。
 """
 
 from __future__ import annotations
@@ -17,6 +21,47 @@ import uuid
 from dataclasses import dataclass
 
 from mtcasp.domain.scheduling.policy import effective_priority
+
+#: 默认配额并发数——没有配额记录的租户按它算权重
+DEFAULT_MAX_CONCURRENT_JOBS = 10
+
+
+@dataclass(frozen=True, slots=True)
+class TokenPolicy:
+    """令牌桶策略参数。
+
+    **租户权重从配额推导**——平台没有独立的租户权重表，
+    配额里的 ``max_concurrent_jobs`` 就是份额的现成度量：
+    配额大的租户按更大的速率补充令牌，不会被小租户挤占；
+    配额小的租户补充得慢，自然让路。
+    """
+
+    #: 桶容量（各租户一致）
+    burst: float
+    #: 补充速率基准（令牌/秒，权重 1 的租户）
+    refill_rate: float
+    #: 权重基准：权重 = 配额并发数 / 该值
+    weight_base: float
+    #: 权重下限——权重再小也不能完全拿不到令牌
+    weight_min: float
+
+    def weight_for(self, *, max_concurrent_jobs: int | None) -> float:
+        """租户权重。配额并发数越大，权重越高。
+
+        **并发不限（配额为 0）的租户按 ``weight_base * 10`` 计**——
+        它不受配额约束，桶不该成为它的瓶颈，资源池容量才是。
+        """
+        if max_concurrent_jobs is None:
+            jobs = float(DEFAULT_MAX_CONCURRENT_JOBS)
+        elif max_concurrent_jobs <= 0:
+            jobs = self.weight_base * 10
+        else:
+            jobs = float(max_concurrent_jobs)
+        return max(self.weight_min, jobs / self.weight_base)
+
+    def refill_rate_for(self, *, max_concurrent_jobs: int | None) -> float:
+        """按租户权重放大后的补充速率。"""
+        return self.refill_rate * self.weight_for(max_concurrent_jobs=max_concurrent_jobs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +101,16 @@ class TokenBucketState:
         return TokenBucketState(
             tenant_id=self.tenant_id,
             tokens=max(0.0, self.tokens - amount),
+            capacity=self.capacity,
+            refill_rate=self.refill_rate,
+            last_refill_at=self.last_refill_at,
+        )
+
+    def restored(self, amount: float = 1.0) -> TokenBucketState:
+        """归还令牌（派发没成功时把令牌还回去），不超过容量。"""
+        return TokenBucketState(
+            tenant_id=self.tenant_id,
+            tokens=min(self.capacity, self.tokens + amount),
             capacity=self.capacity,
             refill_rate=self.refill_rate,
             last_refill_at=self.last_refill_at,
@@ -111,8 +166,3 @@ def order_fairly(candidates: list[FairCandidate]) -> list[FairCandidate]:
             job_id=item.job_id,
         ),
     )
-
-
-def has_token(candidate: FairCandidate) -> bool:
-    """该候选当前是否有可用令牌。"""
-    return candidate.tokens >= 1.0

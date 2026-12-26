@@ -23,6 +23,7 @@ from mtcasp.application.dispatch_limits import (
     check_pool_capacity,
     lock_pool,
 )
+from mtcasp.application.input_service import InputDescriptor, sign_inputs
 from mtcasp.application.quota_service import QuotaExceededError, ReservationRequest
 from mtcasp.application.scheduler_policy import FairCandidate, order_fairly
 from mtcasp.domain.application.entities import Application, ApplicationVersion, TemplateVersion
@@ -320,12 +321,35 @@ def dispatch_job(
         pool_id=candidate.pool_id,
     )
 
-    command = ExecutorCommandRepository(session).append(
+    # 输入产物先解析成可下载的描述——PREPARE 命令据此把文件拉进工作目录
+    inputs = sign_inputs(session, job=locked)
+
+    commands = ExecutorCommandRepository(session)
+    if inputs:
+        # PREPARE 必须排在 SUBMIT 之前：命令按序号领取，同一事务内插入的两条
+        # 命令时间戳相同，靠时间排序顺序不确定。
+        commands.append(
+            cluster_id=candidate.cluster_id,
+            command_type=CommandType.PREPARE,
+            attempt_id=attempt.id,
+            job_id=locked.id,
+            payload={
+                "job_id": str(locked.id),
+                "attempt_id": str(attempt.id),
+                "tenant_id": str(locked.tenant_id),
+                "project_id": str(locked.project_id),
+                "inputs": [item.to_dict() for item in inputs],
+            },
+        )
+
+    command = commands.append(
         cluster_id=candidate.cluster_id,
         command_type=CommandType.SUBMIT,
         attempt_id=attempt.id,
         job_id=locked.id,
-        payload=_submit_payload(locked, candidate, request, app_version, template, attempt.id),
+        payload=_submit_payload(
+            locked, candidate, request, app_version, template, attempt.id, inputs=inputs
+        ),
     )
 
     updated = jobs.update_status(
@@ -440,6 +464,8 @@ def _submit_payload(
     app_version: ApplicationVersion,
     template: TemplateVersion,
     attempt_id: uuid.UUID,
+    *,
+    inputs: list[InputDescriptor] | None = None,
 ) -> dict[str, Any]:
     """构造提交命令的载荷。
 
@@ -472,7 +498,8 @@ def _submit_payload(
         "entry_arguments": derive_entry_arguments(template),
         "resource_request": request.as_dict(),
         "env_snapshot": job.env_snapshot,
-        "inputs": job.input_manifest,
+        # 输入清单（不含下载地址）——Executor 提交前据此确认输入已就位
+        "inputs": [item.to_manifest_entry() for item in (inputs or [])],
         "template": {"name": template.name, "version": template.version},
         "timeout_seconds": request.max_runtime_seconds,
         # 链路上下文（OBS-02）——平台与集群不在同一个进程里，

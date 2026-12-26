@@ -164,7 +164,6 @@ def _submit(client: TestClient, workspace: dict[str, Any], key: str) -> str:
             "template_version_id": str(workspace["template_id"]),
             "parameters": {"encut": 520},
             "resource_request": {"cpu_cores": 8, "mem_mb": 16_384},
-            "inputs": [{"role": "structure", "filename": "POSCAR"}],
             "idempotency_key": key,
         },
         headers=headers,

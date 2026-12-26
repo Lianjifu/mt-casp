@@ -136,6 +136,11 @@ def record_waits(seconds: list[int]) -> None:
         WAIT_SECONDS.observe(max(0.0, float(value)))
 
 
+def record_tick_seconds(seconds: float) -> None:
+    """记录一轮调度的耗时（OBS-06）。"""
+    TICK_SECONDS.observe(max(0.0, float(seconds)))
+
+
 def record_batch_shards(*, created: int, skipped: int, failed: int) -> None:
     """记录分片生成结果。"""
     if created:

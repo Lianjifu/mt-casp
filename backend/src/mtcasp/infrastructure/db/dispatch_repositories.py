@@ -159,7 +159,7 @@ class ExecutorCommandRepository:
                 )
             )
             .where(ExecutorCommandModel.available_at <= current)
-            .order_by(ExecutorCommandModel.created_at)
+            .order_by(ExecutorCommandModel.seq)
             .with_for_update(skip_locked=True)
             .limit(limit)
         )

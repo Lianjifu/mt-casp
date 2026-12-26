@@ -3081,7 +3081,7 @@
           "usage"
         ],
         "summary": "Get Usage",
-        "description": "用量按维度分组。",
+        "description": "用量按维度分组。\n\n**作废的流水不计入汇总**——明细里仍能看到它，两边口径在这一处刻意不同。",
         "operationId": "get_usage_api_v1_usage_get",
         "parameters": [
           {
@@ -3463,7 +3463,7 @@
           "usage"
         ],
         "summary": "Export Usage",
-        "description": "导出用量明细 CSV。\n\n**字段固定**——下游脚本按列名消费，不能每次变。",
+        "description": "导出用量明细 CSV。\n\n**字段固定**——下游脚本按列名消费，不能每次变。\n\n**一次最多导出 ``EXPORT_MAX_ROWS`` 行**——超出部分不静默丢弃：\n响应头 ``X-Usage-Export-Truncated`` 标记是否截断，\n``X-Usage-Export-Next-Cursor`` 给出继续取的游标。",
         "operationId": "export_usage_api_v1_usage_export_get",
         "parameters": [
           {
@@ -3515,6 +3515,22 @@
                 }
               ],
               "title": "To"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -5976,7 +5992,7 @@
           "executor"
         ],
         "summary": "Request Upload Url",
-        "description": "申请预签名上传 URL。\n\n**大文件不走平台中转**——Executor 直接 PUT 到对象存储，\n平台只签发 URL。对象键由平台决定并记在产物记录里，\nExecutor 上传后回调元数据与校验和。",
+        "description": "申请预签名上传 URL。\n\n**大文件不走平台中转**——Executor 直接 PUT 到对象存储，\n平台只签发 URL。对象键由平台决定并记在产物记录里，\nExecutor 上传后回调元数据与校验和。\n\n**只能给自己集群的尝试签发**——否则任一集群的 Executor\n都能给别人的尝试签上传地址。",
         "operationId": "request_upload_url_api_v1_executor_artifacts_upload_url_post",
         "parameters": [
           {
@@ -6048,13 +6064,91 @@
         }
       }
     },
+    "/api/v1/executor/attempts/{attempt_id}/inputs": {
+      "post": {
+        "tags": [
+          "executor"
+        ],
+        "summary": "Request Input Urls",
+        "description": "重新签发输入文件的下载地址。\n\n**预签名 URL 有效期 ≤15 min**——命令在队列里放久了地址就失效，\nExecutor 拿到 403 时来这里重新要一次，而不是把任务判死。",
+        "operationId": "request_input_urls_api_v1_executor_attempts__attempt_id__inputs_post",
+        "parameters": [
+          {
+            "name": "attempt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Attempt Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Cluster-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cluster-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Request Input Urls Api V1 Executor Attempts  Attempt Id  Inputs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/executor/artifacts": {
       "post": {
         "tags": [
           "executor"
         ],
         "summary": "Record Artifact",
-        "description": "回传产物元数据。\n\nExecutor 上传完成后回调——平台记录校验和与结构化元数据，\n供后续检索与计量。",
+        "description": "回传产物元数据。\n\nExecutor 上传完成后回调——平台记录校验和与结构化元数据，\n供后续检索与计量。\n\n**重复回传幂等**——同一个尝试的同名同类产物只登记一次。",
         "operationId": "record_artifact_api_v1_executor_artifacts_post",
         "parameters": [
           {
@@ -6627,6 +6721,158 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Ack Command Api V1 Executor Commands  Command Id  Ack Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/upload-url": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Request Upload Url",
+        "description": "申请输入文件的上传地址。\n\n**对象键由服务端决定**——用户只给文件名，\n键里带上租户与项目，别人拿不到也覆盖不了。",
+        "operationId": "request_upload_url_api_v1_files_upload_url_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileUploadUrlRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadUrlResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Register File",
+        "description": "登记已上传的输入文件。\n\n**登记前先核对对象**——文件得真的在、字节数与校验和得对得上，\n否则任务会带着一个不存在的输入跑起来。",
+        "operationId": "register_file_api_v1_files_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRegisterResponse"
                 }
               }
             }
@@ -8261,6 +8507,155 @@
         ],
         "title": "ExecutorUsageStep",
         "description": "调度器记账里的一步。"
+      },
+      "FileRegisterRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "object_key": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Object Key"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Checksum Sha256"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "filename",
+          "object_key",
+          "size_bytes",
+          "checksum_sha256"
+        ],
+        "title": "FileRegisterRequest",
+        "description": "登记已上传的输入文件。"
+      },
+      "FileRegisterResponse": {
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Artifact Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artifact_id",
+          "filename",
+          "checksum_sha256",
+          "size_bytes"
+        ],
+        "title": "FileRegisterResponse",
+        "description": "登记结果。"
+      },
+      "FileUploadUrlRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "expires_seconds": {
+            "type": "integer",
+            "maximum": 900.0,
+            "minimum": 60.0,
+            "title": "Expires Seconds",
+            "default": 900
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "filename"
+        ],
+        "title": "FileUploadUrlRequest",
+        "description": "申请输入文件上传地址的请求。"
+      },
+      "FileUploadUrlResponse": {
+        "properties": {
+          "object_key": {
+            "type": "string",
+            "title": "Object Key"
+          },
+          "upload_url": {
+            "type": "string",
+            "title": "Upload Url"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "object_key",
+          "upload_url",
+          "expires_in"
+        ],
+        "title": "FileUploadUrlResponse",
+        "description": "输入文件上传地址。"
       },
       "GroupCreate": {
         "properties": {
