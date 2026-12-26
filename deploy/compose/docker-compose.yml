@@ -59,7 +59,8 @@ services:
     <<: *app
     command: ["python", "-m", "mtcasp.entrypoints.api"]
     ports:
-      - "8000:8000"
+      # 宿主机端口可配（默认 8020，避开本机常用的 8000）；容器内始终为 8000
+      - "${API_HOST_PORT:-8020}:8000"
     depends_on:
       postgres:
         condition: service_healthy

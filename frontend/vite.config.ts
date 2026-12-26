@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // dev server 把 /api 反代到本地后端；生产由 Nginx 做同样的事
-const backend = process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost:8000'
+const backend = process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost:8020'
 
 export default defineConfig({
   plugins: [react()],
@@ -14,7 +14,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 5180,
     proxy: {
       '/api': { target: backend, changeOrigin: true },
     },

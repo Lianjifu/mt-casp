@@ -197,8 +197,8 @@ class Settings(BaseSettings):
 
     # API
     api_host: str = "0.0.0.0"  # noqa: S104 - 容器内需监听全部网卡，由端口映射控制暴露面
-    api_port: int = 8000
-    api_cors_origins: str = "http://localhost:5173"
+    api_port: int = 8020
+    api_cors_origins: str = "http://localhost:5180"
     jwt_secret: SecretStr = SecretStr("change-me-in-production")
     jwt_algorithm: str = "HS256"
     jwt_access_ttl_seconds: int = 900
@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     reconciler_retention_cleanup_interval_seconds: int = 86_400
 
     # Executor
-    executor_url: str = "http://localhost:8000"
+    executor_url: str = "http://localhost:8020"
     executor_token: SecretStr = SecretStr("change-me")
     executor_poll_seconds: int = 30
     executor_heartbeat_seconds: int = 30

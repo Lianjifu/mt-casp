@@ -170,8 +170,8 @@ python -m mtcasp.tools.seed --tenant demo --email admin@example.com \
     --password 'ChangeMe123!' --admin --project dft --project-name "第一性原理"
 
 # 3) 探活
-curl http://localhost:8000/healthz
-curl http://localhost:8000/readyz
+curl http://localhost:8020/healthz
+curl http://localhost:8020/readyz
 ```
 
 **验收清单**：

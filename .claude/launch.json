@@ -5,7 +5,7 @@
       "name": "frontend-dev",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["-C", "frontend", "dev"],
-      "port": 5173
+      "port": 5180
     }
   ]
 }

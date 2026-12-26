@@ -9,8 +9,8 @@
 ```bash
 cd deploy/compose
 docker compose up -d --build
-curl http://localhost:8000/healthz
-curl http://localhost:8000/readyz
+curl http://localhost:8020/healthz
+curl http://localhost:8020/readyz
 ```
 
 compose 只依赖 Postgres：消息总线走进程内实现，对象存储写本地卷 `objects`。
