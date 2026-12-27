@@ -989,6 +989,12 @@ GET    /api/v1/resource-pools                       当前租户可用的资源�
 ```
 POST   /api/v1/admin/tenants                / GET / PATCH
 POST   /api/v1/admin/users/{id}/grant-data  平台管理员的数据授权
+GET    /api/v1/admin/users?cursor=&q=&tenant_id=  用户列表（游标分页）
+POST   /api/v1/admin/users                创建用户（含租户成员身份）
+GET    /api/v1/admin/users/{id}           用户详情
+PATCH  /api/v1/admin/users/{id}           改显示名 / 状态 / 平台管理员标记 / 成员身份
+PUT    /api/v1/admin/users/{id}/password  重置口令
+DELETE /api/v1/admin/users/{id}           删除用户
 GET    /api/v1/admin/clusters               集群列表 + 心跳
 POST   /api/v1/admin/clusters               注册集群
 POST   /api/v1/admin/clusters/{id}/pools    创建资源池
@@ -999,6 +1005,14 @@ GET    /api/v1/admin/price-books            单价簿列表
 POST   /api/v1/admin/price-books            新建单价簿（含条目，版本不可变）
 PUT    /api/v1/admin/price-books/{id}/status  激活/停用（已激活的单价簿不可修改）
 ```
+
+- **用户是全局身份，租户身份靠成员关系表达**：`users` 表里一个人只有一行，
+  他属于哪些租户、在每个租户里是什么角色，由 `memberships` 表一行行记。
+  所以"把用户加进租户"是加成员关系，不是改用户本身。
+- **邮箱不可改**——它是登录标识，改了等于换一个人；改显示名、状态、平台管理员标记都行。
+- **成员身份整体替换**：PATCH 传了 `memberships` 就按新的来，没传就保持原样。
+- **不能删自己**；删了别人的话，`memberships` 会级联清掉，但用户若是某些项目的
+  owner，删除会被外键挡住——先转移项目归属。
 
 **任务**
 

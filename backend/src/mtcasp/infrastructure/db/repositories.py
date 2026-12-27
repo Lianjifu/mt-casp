@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import Select, or_, select, update
+from sqlalchemy import Select, delete, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -168,6 +168,78 @@ class UserRepository:
         stmt = update(UserModel).where(UserModel.id == user_id).values(password_hash=password_hash)
         self._session.execute(stmt)
 
+    def list_page(
+        self,
+        *,
+        keyword: str | None = None,
+        tenant_id: uuid.UUID | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = 50,
+    ) -> list[User]:
+        """用户列表（管理后台用，跨租户）。
+
+        **不受租户作用域限制**——用户是全局身份，租户身份由 Membership 表达。
+        管理后台要看到全部用户，租户过滤靠 ``tenant_id`` 参数显式指定。
+        """
+        stmt: Select[Any] = select(UserModel)
+        if keyword:
+            text = keyword.strip()
+            stmt = stmt.where(
+                or_(UserModel.email.ilike(f"%{text}%"), UserModel.display_name.ilike(f"%{text}%"))
+            )
+        if tenant_id is not None:
+            # 属于该租户的用户——经成员表筛
+            stmt = stmt.where(
+                UserModel.id.in_(
+                    select(MembershipModel.user_id).where(MembershipModel.tenant_id == tenant_id)
+                )
+            )
+        if after is not None:
+            created_at, user_id = after
+            stmt = stmt.where(
+                (UserModel.created_at > created_at)
+                | ((UserModel.created_at == created_at) & (UserModel.id > user_id))
+            )
+        stmt = stmt.order_by(UserModel.created_at, UserModel.id).limit(limit)
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_user(model) for model in models]
+
+    def update(
+        self,
+        user_id: uuid.UUID,
+        *,
+        display_name: str | None = None,
+        status: str | None = None,
+        is_platform_admin: bool | None = None,
+    ) -> User:
+        """改用户。
+
+        **邮箱不可改**——邮箱是登录凭据，改了等于换了个身份。
+        """
+        model = self._session.get(UserModel, user_id)
+        if model is None:
+            raise NotFoundError("用户不存在")
+        if display_name is not None:
+            model.display_name = display_name
+        if status is not None:
+            model.status = status
+        if is_platform_admin is not None:
+            model.is_platform_admin = is_platform_admin
+        self._session.flush()
+        return _to_user(model)
+
+    def delete(self, user_id: uuid.UUID) -> None:
+        """删用户。
+
+        **成员身份随用户一起删掉**（外键 CASCADE）——留着成员身份
+        指向不存在的用户，登录时才会炸，不如一开始就清干净。
+        """
+        model = self._session.get(UserModel, user_id)
+        if model is None:
+            raise NotFoundError("用户不存在")
+        self._session.delete(model)
+        self._session.flush()
+
 
 class MembershipRepository:
     """租户成员仓储。"""
@@ -188,6 +260,61 @@ class MembershipRepository:
         )
         rows = self._session.execute(stmt).all()
         return {tenant_id: TenantRole(role) for tenant_id, role in rows}
+
+    def list_for_user(self, user_id: uuid.UUID) -> list[Membership]:
+        """用户的全部成员身份。"""
+        stmt = (
+            select(MembershipModel)
+            .where(MembershipModel.user_id == user_id)
+            .order_by(MembershipModel.tenant_id)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [
+            Membership(
+                id=model.id,
+                tenant_id=model.tenant_id,
+                user_id=model.user_id,
+                role=TenantRole(model.role),
+                status=model.status,
+            )
+            for model in models
+        ]
+
+    def list_for_tenant(self, tenant_id: uuid.UUID) -> list[tuple[User, TenantRole]]:
+        """租户的全部成员（管理后台展示用）。"""
+        stmt = (
+            select(UserModel, MembershipModel.role)
+            .join(MembershipModel, MembershipModel.user_id == UserModel.id)
+            .where(MembershipModel.tenant_id == tenant_id)
+            .where(MembershipModel.status == "ACTIVE")
+            .order_by(UserModel.email)
+        )
+        rows = self._session.execute(stmt).all()
+        return [(_to_user(user), TenantRole(role)) for user, role in rows]
+
+    def update_role(
+        self, *, tenant_id: uuid.UUID, user_id: uuid.UUID, role: TenantRole
+    ) -> None:
+        """改成员角色。"""
+        stmt = (
+            update(MembershipModel)
+            .where(MembershipModel.tenant_id == tenant_id)
+            .where(MembershipModel.user_id == user_id)
+            .values(role=role.value)
+        )
+        result = self._session.execute(stmt)
+        if cast("CursorResult[Any]", result).rowcount == 0:
+            raise NotFoundError("该用户不是本租户成员")
+
+    def remove(self, *, tenant_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        """移除成员身份。返回是否真的移掉了。"""
+        stmt = (
+            delete(MembershipModel)
+            .where(MembershipModel.tenant_id == tenant_id)
+            .where(MembershipModel.user_id == user_id)
+        )
+        result = self._session.execute(stmt)
+        return bool(cast("CursorResult[Any]", result).rowcount)
 
 
 class ProjectRepository:

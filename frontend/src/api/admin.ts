@@ -14,6 +14,9 @@ export type PriceBookCreate = Schemas['PriceBookCreate']
 export type PriceItemCreate = Schemas['PriceItemCreate']
 export type TemplatePublish = Schemas['TemplatePublish']
 export type DataGrantCreate = Schemas['DataGrantCreate']
+export type UserCreate = Schemas['UserCreate']
+export type UserUpdate = Schemas['UserUpdate']
+export type UserMembershipInput = Schemas['UserMembershipInput']
 
 export function fetchTenants() {
   return api.get<Schemas['TenantResponse'][]>('/api/v1/admin/tenants')
@@ -99,6 +102,28 @@ export function publishTemplate(payload: TemplatePublish) {
 
 export function fetchAuditLogs(params: { tenant_id?: string; action?: string; cursor?: string } = {}) {
   return api.get<Page<Schemas['AuditLogResponse']>>('/api/v1/admin/audit-logs', { query: params })
+}
+
+// ---- 用户管理 ----
+
+export function fetchUsers(params: { q?: string; tenant_id?: string; cursor?: string } = {}) {
+  return api.get<Page<Schemas['UserResponse']>>('/api/v1/admin/users', { query: params })
+}
+
+export function createUser(payload: UserCreate) {
+  return api.post<Schemas['UserResponse']>('/api/v1/admin/users', payload)
+}
+
+export function updateUser(userId: string, payload: UserUpdate) {
+  return api.patch<Schemas['UserResponse']>(`/api/v1/admin/users/${userId}`, payload)
+}
+
+export function resetUserPassword(userId: string, password: string) {
+  return api.put<void>(`/api/v1/admin/users/${userId}/password`, { password })
+}
+
+export function deleteUser(userId: string) {
+  return api.delete<void>(`/api/v1/admin/users/${userId}`)
 }
 
 export function useTenants() {
@@ -202,6 +227,48 @@ export function useUpdateAdminQuota(tenantId: string) {
     mutationFn: (payload: QuotaUpdate) => updateAdminQuota(tenantId, payload),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.adminQuotas(tenantId) })
+    },
+  })
+}
+
+export function useCreateUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: UserCreate) => createUser(payload),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.adminUsers() })
+    },
+  })
+}
+
+export function useUpdateUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { userId: string; payload: UserUpdate }) =>
+      updateUser(input.userId, input.payload),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.adminUsers() })
+    },
+  })
+}
+
+export function useResetUserPassword() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { userId: string; password: string }) =>
+      resetUserPassword(input.userId, input.password),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.adminUsers() })
+    },
+  })
+}
+
+export function useDeleteUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => deleteUser(userId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.adminUsers() })
     },
   })
 }

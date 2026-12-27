@@ -1,8 +1,11 @@
 /**
  * 路由表。
  *
- * **门户与管理后台两套布局**，管理后台统一挂在 `/admin` 前缀下，
- * 平台管理员之外的人进不去。
+ * **门户与管理后台两套布局**，管理后台统一挂在 `/admin` 前缀下。
+ *
+ * **管理后台的守卫是逐路由的**，不是整个前缀套一层：
+ * 平台级页面（租户、集群、配额……）要平台管理员，
+ * 而"组织与权限"这一组是租户级的，租户管理员也得能进。
  */
 
 import { createBrowserRouter, Navigate } from 'react-router-dom'
@@ -23,6 +26,7 @@ import { ResourcePoolsPage } from '@/features/admin/ResourcePoolsPage'
 import { TemplatesPage } from '@/features/admin/TemplatesPage'
 import { TenantDetailPage } from '@/features/admin/TenantDetailPage'
 import { TenantsPage } from '@/features/admin/TenantsPage'
+import { UsersPage } from '@/features/admin/UsersPage'
 import { ApplicationDetailPage } from '@/features/catalog/ApplicationDetailPage'
 import { CatalogPage } from '@/features/catalog/CatalogPage'
 import { DashboardPage } from '@/features/dashboard/DashboardPage'
@@ -41,6 +45,7 @@ import { UsagePage } from '@/features/usage/UsagePage'
 import { WorkflowCreatePage } from '@/features/workflows/WorkflowCreatePage'
 import { WorkflowDetailPage } from '@/features/workflows/WorkflowDetailPage'
 import { WorkflowListPage } from '@/features/workflows/WorkflowListPage'
+import { useIsPlatformAdmin } from '@/store/auth'
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -120,6 +125,110 @@ export const router = createBrowserRouter([
           </RequireCapability>
         ),
       },
+    ],
+  },
+  {
+    path: '/admin',
+    element: (
+      <RequireAuth>
+        <AdminLayout />
+      </RequireAuth>
+    ),
+    children: [
+      { index: true, element: <AdminIndex /> },
+      /*
+       * 平台级页面：只有平台管理员能进。
+       *
+       * **守卫挂在每个路由上，而不是整个 ``/admin`` 外层**——
+       * 因为"组织与权限"这一组是租户级的，租户管理员也要用；
+       * 外面套一层平台管理员守卫的话，租户管理员连门都进不来。
+       */
+      {
+        path: 'tenants',
+        element: (
+          <RequirePlatformAdmin>
+            <TenantsPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'tenants/:tenantId',
+        element: (
+          <RequirePlatformAdmin>
+            <TenantDetailPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'clusters',
+        element: (
+          <RequirePlatformAdmin>
+            <ClustersPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'resource-pools',
+        element: (
+          <RequirePlatformAdmin>
+            <ResourcePoolsPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'quotas',
+        element: (
+          <RequirePlatformAdmin>
+            <QuotasPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'price-books',
+        element: (
+          <RequirePlatformAdmin>
+            <PriceBooksPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'templates',
+        element: (
+          <RequirePlatformAdmin>
+            <TemplatesPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'audit',
+        element: (
+          <RequirePlatformAdmin>
+            <AuditPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'settings',
+        element: (
+          <RequirePlatformAdmin>
+            <PlatformSettingsPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      {
+        path: 'users',
+        element: (
+          <RequirePlatformAdmin>
+            <UsersPage />
+          </RequirePlatformAdmin>
+        ),
+      },
+      /*
+       * 课题组与权限管理跟着"组织与权限"这一组搬进管理后台。
+       *
+       * **它们是租户级的**——租户管理员管自己租户的课题组，
+       * 所以按能力放行，不按平台管理员身份。
+       */
       {
         path: 'groups',
         element: (
@@ -138,27 +247,17 @@ export const router = createBrowserRouter([
       },
     ],
   },
-  {
-    path: '/admin',
-    element: (
-      <RequireAuth>
-        <RequirePlatformAdmin>
-          <AdminLayout />
-        </RequirePlatformAdmin>
-      </RequireAuth>
-    ),
-    children: [
-      { index: true, element: <Navigate to="/admin/tenants" replace /> },
-      { path: 'tenants', element: <TenantsPage /> },
-      { path: 'tenants/:tenantId', element: <TenantDetailPage /> },
-      { path: 'clusters', element: <ClustersPage /> },
-      { path: 'resource-pools', element: <ResourcePoolsPage /> },
-      { path: 'quotas', element: <QuotasPage /> },
-      { path: 'price-books', element: <PriceBooksPage /> },
-      { path: 'templates', element: <TemplatesPage /> },
-      { path: 'audit', element: <AuditPage /> },
-      { path: 'settings', element: <PlatformSettingsPage /> },
-    ],
-  },
   { path: '*', element: <NotFoundPage /> },
 ])
+
+/**
+ * 管理后台首页。
+ *
+ * **按身份落到不同的默认页**——平台管理员先进租户管理，
+ * 租户管理员先进课题组；直接所有人都跳租户管理的话，
+ * 租户管理员会一头撞在 403 上。
+ */
+function AdminIndex() {
+  const isAdmin = useIsPlatformAdmin()
+  return <Navigate to={isAdmin ? '/admin/tenants' : '/admin/groups'} replace />
+}

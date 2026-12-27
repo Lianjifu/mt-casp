@@ -31,6 +31,7 @@ from mtcasp.interfaces.api.middleware import REQUEST_ID_HEADER, RequestIdMiddlew
 from mtcasp.interfaces.api.routers import (
     admin_resources,
     admin_tenants,
+    admin_users,
     artifacts,
     auth,
     batches,
@@ -202,6 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workflows.router)
     app.include_router(admin_resources.router)
     app.include_router(admin_tenants.router)
+    app.include_router(admin_users.router)
     app.include_router(executor.router)
     app.include_router(files.router)
 

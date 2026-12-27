@@ -43,6 +43,7 @@ export const queryKeys = {
   adminQuotas: (tenantId: string) => ['admin-quotas', tenantId] as const,
   adminPriceBooks: () => ['admin-price-books'] as const,
   adminAudit: (params?: unknown) => ['admin-audit', params] as const,
+  adminUsers: (params?: unknown) => ['admin-users', params] as const,
   resourcePools: () => ['resource-pools'] as const,
   permissions: () => ['permissions'] as const,
 }

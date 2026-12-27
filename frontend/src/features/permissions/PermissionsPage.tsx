@@ -262,14 +262,14 @@ export function PermissionsPage() {
               title="课题组成员"
               className="app-card"
               extra={
-                <a onClick={() => navigate('/groups')}>管理课题组</a>
+                <a onClick={() => navigate('/admin/groups')}>管理课题组</a>
               }
             >
               <Space direction="vertical" size={4} style={{ width: '100%' }}>
                 {(groups.data?.items ?? []).slice(0, 8).map((group) => (
                   <a
                     key={group.id}
-                    onClick={() => navigate('/groups')}
+                    onClick={() => navigate('/admin/groups')}
                     style={{ display: 'block' }}
                   >
                     {group.name}

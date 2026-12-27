@@ -25,6 +25,7 @@ import {
   SafetyOutlined,
   TeamOutlined,
   ThunderboltOutlined,
+  UserOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
 
@@ -37,6 +38,14 @@ export interface MenuItem {
   path?: string
   /** 需要的能力；不填表示登录即可见 */
   capability?: Capability
+  /**
+   * 只有平台管理员能进。
+   *
+   * **与 ``capability`` 分开**——能力是租户级的，
+   * 租户管理员也有 ``tenant.manage``；"平台级资源"这种限制
+   * 靠能力集合表达不出来，得单独标。
+   */
+  platformOnly?: boolean
 }
 
 export interface MenuGroup {
@@ -83,26 +92,6 @@ export const PORTAL_MENU: MenuGroup[] = [
       },
     ],
   },
-  {
-    key: 'g-org',
-    label: '组织与权限',
-    items: [
-      {
-        key: 'groups',
-        label: '课题组',
-        icon: <TeamOutlined />,
-        path: '/groups',
-        capability: 'group.manage',
-      },
-      {
-        key: 'permissions',
-        label: '权限管理',
-        icon: <SafetyOutlined />,
-        path: '/permissions',
-        capability: 'group.manage',
-      },
-    ],
-  },
 ]
 
 export const ADMIN_MENU: MenuGroup[] = [
@@ -110,18 +99,26 @@ export const ADMIN_MENU: MenuGroup[] = [
     key: 'g-access',
     label: '平台接入',
     items: [
-      { key: 'admin-tenants', label: '租户管理', icon: <ApartmentOutlined />, path: '/admin/tenants' },
+      {
+        key: 'admin-tenants',
+        label: '租户管理',
+        icon: <ApartmentOutlined />,
+        path: '/admin/tenants',
+        platformOnly: true,
+      },
       {
         key: 'admin-clusters',
         label: '集群管理',
         icon: <CloudServerOutlined />,
         path: '/admin/clusters',
+        platformOnly: true,
       },
       {
         key: 'admin-pools',
         label: '资源池管理',
         icon: <ClusterOutlined />,
         path: '/admin/resource-pools',
+        platformOnly: true,
       },
     ],
   },
@@ -129,8 +126,53 @@ export const ADMIN_MENU: MenuGroup[] = [
     key: 'g-policy',
     label: '策略与计费',
     items: [
-      { key: 'admin-quotas', label: '配额管理', icon: <ProjectOutlined />, path: '/admin/quotas' },
-      { key: 'admin-prices', label: '单价簿', icon: <DollarOutlined />, path: '/admin/price-books' },
+      {
+        key: 'admin-quotas',
+        label: '配额管理',
+        icon: <ProjectOutlined />,
+        path: '/admin/quotas',
+        platformOnly: true,
+      },
+      {
+        key: 'admin-prices',
+        label: '单价簿',
+        icon: <DollarOutlined />,
+        path: '/admin/price-books',
+        platformOnly: true,
+      },
+    ],
+  },
+  {
+    /*
+     * 组织与权限放在管理后台，而不是门户。
+     *
+     * **管人和授权是同一件事的两面**——谁能进哪个租户、能干什么，
+     * 都在这一组里；门户只留"用平台干活"的部分。
+     */
+    key: 'g-org',
+    label: '组织与权限',
+    items: [
+      {
+        key: 'admin-users',
+        label: '用户管理',
+        icon: <TeamOutlined />,
+        path: '/admin/users',
+        platformOnly: true,
+      },
+      {
+        key: 'admin-groups',
+        label: '课题组',
+        icon: <UserOutlined />,
+        path: '/admin/groups',
+        capability: 'group.manage',
+      },
+      {
+        key: 'admin-permissions',
+        label: '权限管理',
+        icon: <SafetyOutlined />,
+        path: '/admin/permissions',
+        capability: 'group.manage',
+      },
     ],
   },
   {
@@ -142,8 +184,15 @@ export const ADMIN_MENU: MenuGroup[] = [
         label: '模板管理',
         icon: <DatabaseOutlined />,
         path: '/admin/templates',
+        platformOnly: true,
       },
-      { key: 'admin-audit', label: '审计日志', icon: <AuditOutlined />, path: '/admin/audit' },
+      {
+        key: 'admin-audit',
+        label: '审计日志',
+        icon: <AuditOutlined />,
+        path: '/admin/audit',
+        platformOnly: true,
+      },
     ],
   },
 ]

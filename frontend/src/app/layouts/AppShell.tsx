@@ -73,6 +73,15 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
   const isDark = resolveTheme(themeMode, systemDark) === 'dark'
 
   /**
+   * 能不能在管理后台里找到页面。
+   *
+   * **平台管理员有全部平台级页面**；**租户管理员有"组织与权限"那一组**
+   * （课题组、权限管理）。两者看到的侧栏内容不同，但都得能进来。
+   */
+  const canAccessAdmin =
+    isPlatformAdmin || capabilities.includes('group.manage')
+
+  /**
    * 按能力过滤后的分组。
    *
    * **一个条目都不剩的分组整个丢掉**——留个空标题在那里，
@@ -82,7 +91,12 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
     .map((group) => ({
       ...group,
       items: group.items.filter(
-        (item) => !item.capability || capabilities.includes(item.capability),
+        (item) =>
+          (!item.capability || capabilities.includes(item.capability)) &&
+          // **平台级条目只有平台管理员看得见**——管理后台里
+          // 混着租户级页面（课题组、权限管理），租户管理员进来时
+          // 不能看到点进去就 403 的入口。
+          (!item.platformOnly || isPlatformAdmin),
       ),
     }))
     .filter((group) => group.items.length > 0)
@@ -200,11 +214,14 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
         {/*
          * 工作区切换。
          *
-         * **平台管理员同时有门户和管理后台两套菜单**——进了后台，
-         * 侧栏整棵树换掉，用户就没有路回去了。切换器摆在菜单正上方，
-         * 让"我在哪、怎么去另一边"始终可见。
+         * **进了后台，侧栏整棵树换掉，用户就没有路回去了**——
+         * 切换器摆在菜单正上方，让"我在哪、怎么去另一边"始终可见。
+         *
+         * **谁能看到它**：能在管理后台找到页面的���。
+         * 平台管理员有全部平台级页面；租户管理员有"组织与权限"那一组。
+         * 两边都能进后台，但看到的内容不同。
          */}
-        {isPlatformAdmin ? (
+        {canAccessAdmin ? (
           <div style={{ padding: '10px 12px 2px' }}>
             {collapsed ? (
               <Tooltip title={workspace === 'admin' ? '回到算力门户' : '进入管理后台'}>
@@ -212,7 +229,7 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
                   type="text"
                   aria-label="切换工作区"
                   icon={<SwapOutlined />}
-                  onClick={() => navigate(workspace === 'admin' ? '/' : '/admin/tenants')}
+                  onClick={() => navigate(workspace === 'admin' ? '/' : '/admin')}
                 />
               </Tooltip>
             ) : (
@@ -220,9 +237,7 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
                 block
                 size="small"
                 value={workspace}
-                onChange={(value) =>
-                  navigate(value === 'admin' ? '/admin/tenants' : '/')
-                }
+                onChange={(value) => navigate(value === 'admin' ? '/admin' : '/')}
                 options={[
                   { label: '算力门户', value: 'portal' },
                   { label: '管理后台', value: 'admin' },
