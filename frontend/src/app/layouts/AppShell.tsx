@@ -8,9 +8,28 @@
  * SaaS 主流做法是亮色侧栏 + 品牌色点缀当前项。
  */
 
-import { LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined } from '@ant-design/icons'
+import {
+  LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MoonOutlined,
+  SunOutlined,
+  SwapOutlined,
+  UserOutlined,
+} from '@ant-design/icons'
 import { useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Dropdown, Layout, Menu, Select, Space, Tooltip, Typography } from 'antd'
+import {
+  Avatar,
+  Button,
+  Dropdown,
+  Layout,
+  Menu,
+  Segmented,
+  Select,
+  Space,
+  Tooltip,
+  Typography,
+} from 'antd'
 import type { ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
@@ -18,23 +37,31 @@ import { logout as logoutRequest } from '@/api/auth'
 import { getRefreshToken } from '@/api/client'
 import type { MenuGroup } from '@/app/menus'
 import { useAuthStore, useIsPlatformAdmin } from '@/store/auth'
-import { useUiStore } from '@/store/ui'
+import { resolveTheme, useUiStore } from '@/store/ui'
 
 const { Header, Sider, Content } = Layout
+
+/** 平台管理员有两套菜单——门户和管理后台，得能来回切。 */
+export type Workspace = 'portal' | 'admin'
 
 interface AppShellProps {
   title: string
   menu: MenuGroup[]
+  /** 当前所在的工作区 */
+  workspace: Workspace
   /** 顶栏右侧额外内容 */
   extra?: ReactNode
 }
 
-export function AppShell({ title, menu, extra }: AppShellProps) {
+export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const collapsed = useUiStore((state) => state.siderCollapsed)
   const toggleSider = useUiStore((state) => state.toggleSider)
+  const themeMode = useUiStore((state) => state.themeMode)
+  const systemDark = useUiStore((state) => state.systemDark)
+  const toggleTheme = useUiStore((state) => state.toggleTheme)
   const capabilities = useAuthStore((state) => state.capabilities)
   const tenants = useAuthStore((state) => state.tenants)
   const currentTenantId = useAuthStore((state) => state.currentTenantId)
@@ -42,6 +69,8 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
   const logoutStore = useAuthStore((state) => state.logout)
   const user = useAuthStore((state) => state.user)
   const isPlatformAdmin = useIsPlatformAdmin()
+
+  const isDark = resolveTheme(themeMode, systemDark) === 'dark'
 
   /**
    * 按能力过滤后的分组。
@@ -129,7 +158,10 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
           position: 'sticky',
           top: 0,
           height: '100vh',
-          overflow: 'auto',
+          // 侧栏改成纵向 flex——菜单区自己滚，底部的主题切换固定在左下角。
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
         }}
       >
         <div
@@ -138,7 +170,7 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
             display: 'flex',
             alignItems: 'center',
             gap: 10,
-            padding: collapsed ? '0 20px' : '0 20px',
+            padding: '0 20px',
             borderBottom: '1px solid var(--border-subtle)',
           }}
         >
@@ -164,35 +196,97 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
             </Typography.Text>
           )}
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={selectedKey ? [selectedKey] : []}
-          style={{ background: 'transparent', paddingTop: 8, borderInlineEnd: 'none' }}
-          items={
-            collapsed
-              ? // **折叠时收成纯图标栏**——分组标题在折叠态会挤成一条竖排文字，
-                // 既难看又点不开，索性不分组。
-                groups.flatMap((group) =>
-                  group.items.map((item) => ({
-                    key: item.key,
-                    icon: item.icon,
-                    label: item.label,
-                    onClick: () => navigate(item.path ?? '/'),
-                  })),
-                )
-              : groups.map((group) => ({
-                  key: group.key,
-                  type: 'group' as const,
-                  label: <span className="menu-group-label">{group.label}</span>,
-                  children: group.items.map((item) => ({
-                    key: item.key,
-                    icon: item.icon,
-                    label: item.label,
-                    onClick: () => navigate(item.path ?? '/'),
-                  })),
-                }))
-          }
-        />
+
+        {/*
+         * 工作区切换。
+         *
+         * **平台管理员同时有门户和管理后台两套菜单**——进了后台，
+         * 侧栏整棵树换掉，用户就没有路回去了。切换器摆在菜单正上方，
+         * 让"我在哪、怎么去另一边"始终可见。
+         */}
+        {isPlatformAdmin ? (
+          <div style={{ padding: '10px 12px 2px' }}>
+            {collapsed ? (
+              <Tooltip title={workspace === 'admin' ? '回到算力门户' : '进入管理后台'}>
+                <Button
+                  type="text"
+                  aria-label="切换工作区"
+                  icon={<SwapOutlined />}
+                  onClick={() => navigate(workspace === 'admin' ? '/' : '/admin/tenants')}
+                />
+              </Tooltip>
+            ) : (
+              <Segmented
+                block
+                size="small"
+                value={workspace}
+                onChange={(value) =>
+                  navigate(value === 'admin' ? '/admin/tenants' : '/')
+                }
+                options={[
+                  { label: '算力门户', value: 'portal' },
+                  { label: '管理后台', value: 'admin' },
+                ]}
+              />
+            )}
+          </div>
+        ) : null}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <Menu
+            mode="inline"
+            selectedKeys={selectedKey ? [selectedKey] : []}
+            style={{ background: 'transparent', paddingTop: 8, borderInlineEnd: 'none' }}
+            items={
+              collapsed
+                ? // **折叠时收成纯图标栏**——分组标题在折叠态会挤成一条竖排文字，
+                  // 既难看又点不开，索性不分组。
+                  groups.flatMap((group) =>
+                    group.items.map((item) => ({
+                      key: item.key,
+                      icon: item.icon,
+                      label: item.label,
+                      onClick: () => navigate(item.path ?? '/'),
+                    })),
+                  )
+                : groups.map((group) => ({
+                    key: group.key,
+                    type: 'group' as const,
+                    label: <span className="menu-group-label">{group.label}</span>,
+                    children: group.items.map((item) => ({
+                      key: item.key,
+                      icon: item.icon,
+                      label: item.label,
+                      onClick: () => navigate(item.path ?? '/'),
+                    })),
+                  }))
+            }
+          />
+        </div>
+
+        {/*
+         * 主题切换固定在侧栏左下角。
+         *
+         * **不占顶栏**——顶栏右边是租户与账号这类高频操作，
+         * 主题切换是低频偏好设置，压在左下角不跟它们抢位置。
+         */}
+        <div
+          style={{
+            flexShrink: 0,
+            borderTop: '1px solid var(--border-subtle)',
+            padding: collapsed ? '8px 0' : '8px 12px',
+          }}
+        >
+          <Button
+            type="text"
+            block
+            aria-label="切换主题"
+            icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+            onClick={toggleTheme}
+            style={{ justifyContent: collapsed ? 'center' : 'flex-start' }}
+          >
+            {collapsed ? null : (isDark ? '切换到亮色' : '切换到暗色')}
+          </Button>
+        </div>
       </Sider>
       <Layout style={{ background: 'var(--surface-canvas)' }}>
         <Header

@@ -5,13 +5,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp, ConfigProvider, Spin, theme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import { fetchCurrentUser } from '@/api/auth'
 import { ApiError, getAccessToken, setUnauthorizedHandler } from '@/api/client'
 import { DARK_TOKENS, LIGHT_TOKENS } from '@/constants/theme'
 import { useAuthStore } from '@/store/auth'
-import { useUiStore } from '@/store/ui'
+import { resolveTheme, useUiStore } from '@/store/ui'
 
 /**
  * 统一的查询客户端。
@@ -38,6 +38,8 @@ export function createQueryClient(): QueryClient {
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const queryClient = useMemo(() => createQueryClient(), [])
   const themeMode = useUiStore((state) => state.themeMode)
+  const systemDark = useUiStore((state) => state.systemDark)
+  const setSystemDark = useUiStore((state) => state.setSystemDark)
   const logout = useAuthStore((state) => state.logout)
 
   // 刷新令牌也失效时，后端会返回 401——这时登出并回登录页
@@ -53,23 +55,22 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   // **``system`` 模式要实时跟系统**——用户在系统设置里切换，
   // 页面应当立刻跟上，而不是刷新一次才生效。
-  const [systemDark, setSystemDark] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false,
-  )
-
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) {
       return
     }
     const media = window.matchMedia('(prefers-color-scheme: dark)')
+    // **先按当前系统偏好落一次**——监听器只在变化时触发，
+    // 首次进入页面不主动设的话，默认值可能与系统不一致。
+    setSystemDark(media.matches)
     const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
     media.addEventListener('change', onChange)
     return () => media.removeEventListener('change', onChange)
-  }, [])
+  }, [setSystemDark])
 
-  const dark = themeMode === 'system' ? systemDark : themeMode === 'dark'
+  // **必须是布尔**——``resolveTheme`` 返回的是 'light'/'dark' 字符串，
+  // 直接拿来当条件判断的话，'light' 也是真值，页面会永远停在暗色。
+  const dark = resolveTheme(themeMode, systemDark) === 'dark'
   const tokens = dark ? DARK_TOKENS : LIGHT_TOKENS
 
   // **CSS 变量靠 ``data-theme`` 切换**——``tokens.css`` 里的变量
