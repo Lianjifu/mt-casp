@@ -10,9 +10,11 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, Request
 
-from mtcasp.domain.tenant.rbac import resolve_capabilities
+from mtcasp.domain.enums import TenantRole
+from mtcasp.domain.tenant.rbac import Capability, resolve_capabilities
 from mtcasp.infrastructure.db.repositories import (
     MembershipRepository,
+    ProjectRepository,
     RefreshTokenRepository,
     TenantRepository,
     UserRepository,
@@ -25,12 +27,17 @@ from mtcasp.interfaces.api.deps import (
     TenantCtx,
     TokenServiceDep,
 )
-from mtcasp.interfaces.api.errors import RateLimitedError, UnauthorizedError
+from mtcasp.interfaces.api.errors import (
+    ForbiddenError,
+    RateLimitedError,
+    UnauthorizedError,
+)
 from mtcasp.interfaces.api.schemas import (
     AuthSession,
     ChangePasswordRequest,
     CurrentUserResponse,
     LoginRequest,
+    LoginScope,
     RefreshRequest,
     TenantSummary,
     TokenPair,
@@ -75,6 +82,7 @@ def _issue_session(
     email: str,
     display_name: str,
     is_platform_admin: bool,
+    tenant_slug: str | None = None,
 ) -> _IssuedSession:
     tenant_roles = MembershipRepository(session).list_roles(user_id)
     access = tokens.issue_access_token(
@@ -88,10 +96,13 @@ def _issue_session(
         user_id=user_id, jti=refresh.jti, expires_at=refresh.expires_at
     )
 
-    capabilities = resolve_capabilities(
-        tenant_role=next(iter(tenant_roles.values()), None),
+    capabilities = _login_capabilities(
+        session,
+        user_id=user_id,
+        tenant_roles=tenant_roles,
         is_platform_admin=is_platform_admin,
     )
+    tenants = _tenant_summaries(session, user_id)
     result = AuthSession(
         tokens=TokenPair(
             access_token=access.token,
@@ -105,10 +116,83 @@ def _issue_session(
             display_name=display_name,
             is_platform_admin=is_platform_admin,
         ),
-        tenants=_tenant_summaries(session, user_id),
+        tenants=tenants,
         capabilities=sorted(capability.value for capability in capabilities),
+        current_tenant_id=_pick_tenant(tenants, tenant_slug),
     )
     return _IssuedSession(session=result, refresh_jti=refresh.jti)
+
+
+def _login_capabilities(
+    session: DbSession,
+    *,
+    user_id: uuid.UUID,
+    tenant_roles: dict[uuid.UUID, TenantRole],
+    is_platform_admin: bool,
+) -> frozenset[Capability]:
+    """登录时下发的能力集合。
+
+    **租户级能力 + 该用户在各项目里的角色能力求并集**——
+    研究员的权限来自项目而不是租户，只算租户级的话他登录后
+    看到的是一片空白的前端菜单。
+    """
+    capabilities: set[Capability] = set()
+    for tenant_id, tenant_role in tenant_roles.items():
+        capabilities |= resolve_capabilities(
+            tenant_role=tenant_role,
+            is_platform_admin=is_platform_admin,
+        )
+        projects = ProjectRepository(session)
+        for project_role in projects.list_member_roles(
+            tenant_id=tenant_id, user_id=user_id
+        ):
+            capabilities |= resolve_capabilities(project_role=project_role)
+    if not tenant_roles and is_platform_admin:
+        capabilities |= resolve_capabilities(is_platform_admin=True)
+    return frozenset(capabilities)
+
+
+def _pick_tenant(
+    tenants: list[TenantSummary], tenant_slug: str | None
+) -> uuid.UUID | None:
+    """挑出登录后落在哪个租户。
+
+    **指定了 slug 就按 slug 走**——多租户用户不必每次登出再切。
+    指定的租户不是他的成员身份时报错，而不是悄悄落到第一个租户上。
+    """
+    if tenant_slug:
+        for tenant in tenants:
+            if tenant.slug == tenant_slug:
+                return tenant.id
+        raise ForbiddenError("该账号不是此租户的成员")
+    return tenants[0].id if tenants else None
+
+
+def _check_scope(
+    scope: LoginScope | None,
+    *,
+    is_platform_admin: bool,
+    tenant_roles: dict[uuid.UUID, TenantRole],
+) -> None:
+    """校验账号确实持有声明的身份。
+
+    **不匹配就当场拒掉**——发一个什么都干不了的会话，
+    让用户自己猜是哪一步错了，比直接说清楚糟糕得多。
+    """
+    if scope is None:
+        return
+    if scope is LoginScope.PLATFORM_ADMIN:
+        if not is_platform_admin:
+            raise ForbiddenError("该账号不是平台管理员")
+        return
+    roles = set(tenant_roles.values())
+    if scope is LoginScope.TENANT_ADMIN:
+        if TenantRole.TENANT_ADMIN not in roles:
+            raise ForbiddenError("该账号不是租户管理员")
+        return
+    # 租户操作员：有租户成员身份但不是管理员
+    if not roles or TenantRole.TENANT_ADMIN in roles:
+        raise ForbiddenError("该账号不是租户操作员")
 
 
 @router.post("/login", response_model=AuthSession)
@@ -124,6 +208,10 @@ def login(
     连续失败达阈值就锁一段时间。
     """
     email = payload.email.strip().lower()
+    # 空串按"没声明身份"处理——前端表单清空时会给空串，
+    # 直接报参数校验失败会让人以为是密码错了。
+    scope = payload.login_as if payload.login_as is not None else None
+    tenant_slug = (payload.tenant_slug or "").strip() or None
     limiter = get_login_limiter()
     key = _limit_key(email, request)
     if limiter.is_locked(key):
@@ -145,6 +233,16 @@ def login(
     if user.status != "ACTIVE":
         limiter.record_failure(key)
         raise UnauthorizedError("用户已停用")
+
+    # **身份校验放在密码校验之后**——密码错了就报密码错，
+    # 密码对了但身份不对才报身份不对。反过来会泄露
+    # 「这个邮箱存在，且它是平台管理员」。
+    _check_scope(
+        scope,
+        is_platform_admin=user.is_platform_admin,
+        tenant_roles=MembershipRepository(session).list_roles(user.id),
+    )
+
     limiter.record_success(key)
     issued = _issue_session(
         session,
@@ -153,6 +251,7 @@ def login(
         email=user.email,
         display_name=user.display_name,
         is_platform_admin=user.is_platform_admin,
+        tenant_slug=tenant_slug,
     )
     return issued.session
 

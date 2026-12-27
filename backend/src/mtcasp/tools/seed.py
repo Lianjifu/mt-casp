@@ -18,6 +18,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from mtcasp.domain.enums import ProjectRole, TenantRole
+from mtcasp.domain.errors import NotFoundError
 from mtcasp.infrastructure.db.catalog_repositories import (
     ApplicationRepository,
     TemplateRepository,
@@ -49,6 +50,8 @@ def seed(
     project_name: str | None,
     example_software: bool = True,
     solver_path: str = DEFAULT_SOLVER_PATH,
+    join_project_slug: str | None = None,
+    project_role: ProjectRole = ProjectRole.RESEARCHER,
     session: Session | None = None,
 ) -> None:
     """创建租户、用户、成员与可选项目。
@@ -71,6 +74,8 @@ def seed(
             project_name=project_name,
             example_software=example_software,
             solver_path=solver_path,
+            join_project_slug=join_project_slug,
+            project_role=project_role,
         )
         session.commit()
         return
@@ -89,6 +94,8 @@ def seed(
             project_name=project_name,
             example_software=example_software,
             solver_path=solver_path,
+            join_project_slug=join_project_slug,
+            project_role=project_role,
         )
 
 
@@ -106,6 +113,8 @@ def _seed(
     project_name: str | None,
     example_software: bool,
     solver_path: str,
+    join_project_slug: str | None,
+    project_role: ProjectRole,
 ) -> None:
     """在一个会话里造出演示数据。"""
     tenants = TenantRepository(session)
@@ -141,6 +150,19 @@ def _seed(
             )
             projects.add_member(
                 project_id=project.id, user_id=user.id, role=ProjectRole.PROJECT_ADMIN
+            )
+
+    if join_project_slug:
+        # **把用户加进已存在的项目**——租户层的「研究者」本身没有任何能力，
+        # 能力来自项目角色。不加进项目的话，这个账号登进来什么都干不了。
+        projects = ProjectRepository(session)
+        project = projects.get_by_slug(tenant.id, join_project_slug)
+        if project is None:
+            raise NotFoundError(f"项目不存在: {join_project_slug}")
+        existing = {member.user_id for member in projects.list_members(tenant.id, project.id)}
+        if user.id not in existing:
+            projects.add_member(
+                project_id=project.id, user_id=user.id, role=project_role
             )
 
     if example_software:
@@ -248,6 +270,17 @@ def main() -> None:
         help="不创建示例软件与模板",
     )
     parser.add_argument(
+        "--join-project",
+        default=None,
+        help="把该用户加进已存在的项目——租户层角色本身没有能力，能力来自项目角色",
+    )
+    parser.add_argument(
+        "--project-role",
+        choices=[role.value for role in ProjectRole],
+        default=ProjectRole.RESEARCHER.value,
+        help="加入项目时的项目角色",
+    )
+    parser.add_argument(
         "--solver-path",
         default=DEFAULT_SOLVER_PATH,
         help="演示求解器的路径，写进模板的 entry_arguments",
@@ -266,6 +299,8 @@ def main() -> None:
         project_name=args.project_name,
         example_software=not args.no_example_software,
         solver_path=args.solver_path,
+        join_project_slug=args.join_project,
+        project_role=ProjectRole(args.project_role),
     )
     sys.exit(0)
 

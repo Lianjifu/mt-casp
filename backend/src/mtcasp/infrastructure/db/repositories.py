@@ -296,6 +296,22 @@ class ProjectRepository:
         role = self._session.execute(stmt).scalar_one_or_none()
         return ProjectRole(role) if role else None
 
+    def list_member_roles(
+        self, *, tenant_id: uuid.UUID, user_id: uuid.UUID
+    ) -> list[ProjectRole]:
+        """列出用户在某租户内所有项目里的角色。
+
+        **登录时要一次性拿全**——前端靠能力集合决定显示哪些菜单，
+        只算租户级能力的话，普通研究员登录后看到的是空菜单。
+        """
+        stmt = select(ProjectMemberModel.role).join(
+            ProjectModel, ProjectModel.id == ProjectMemberModel.project_id
+        ).where(
+            ProjectModel.tenant_id == tenant_id,
+            ProjectMemberModel.user_id == user_id,
+        )
+        return [ProjectRole(role) for role in self._session.execute(stmt).scalars().all()]
+
     def list_by_group(self, tenant_id: uuid.UUID, group_id: uuid.UUID) -> list[Project]:
         """列出某课题组下的项目。"""
         stmt = (

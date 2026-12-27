@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -24,11 +25,33 @@ from mtcasp.domain.resource.quota import QuotaUsage
 from mtcasp.domain.tenant.rbac import Capability
 
 
+class LoginScope(StrEnum):
+    """登录身份。
+
+    **三个入口对应三张能力表**——平台管理员管全局，
+    租户管理员管本租户，租户操作员只管自己的项目。
+    """
+
+    PLATFORM_ADMIN = "PLATFORM_ADMIN"
+    TENANT_ADMIN = "TENANT_ADMIN"
+    TENANT_OPERATOR = "TENANT_OPERATOR"
+
+
 class LoginRequest(BaseModel):
-    """登录请求。"""
+    """登录请求。
+
+    ``login_as`` 声明**以什么身份登录**——三种入口对应三种能力面，
+    后端据此校验账号确实持有该身份。声明了但不匹配就拒绝，
+    而不是发一个什么都干不了的会话让用户自己去猜。
+
+    ``tenant_slug`` 指定登录后落在哪个租户——多租户用户
+    常常在几个租户里都有成员身份，不必每次登出再切。
+    """
 
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=8, max_length=128)
+    login_as: LoginScope | None = None
+    tenant_slug: str | None = Field(default=None, max_length=64)
 
 
 class RefreshRequest(BaseModel):
@@ -124,6 +147,9 @@ class AuthSession(BaseModel):
     user: UserSummary
     tenants: list[TenantSummary]
     capabilities: list[str] = Field(default_factory=list)
+    #: 登录后落在哪个租户。**由后端定**——前端拿第一个成员身份凑数，
+    #: 多租户用户登进去发现落在错的租户上，只能再手动切一次。
+    current_tenant_id: uuid.UUID | None = None
 
 
 class CurrentUserResponse(BaseModel):

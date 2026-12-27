@@ -1910,6 +1910,8 @@ export interface components {
             tenants: components["schemas"]["TenantSummary"][];
             /** Capabilities */
             capabilities?: string[];
+            /** Current Tenant Id */
+            current_tenant_id?: string | null;
         };
         /**
          * BatchCreateRequest
@@ -2940,13 +2942,32 @@ export interface components {
         /**
          * LoginRequest
          * @description 登录请求。
+         *
+         *     ``login_as`` 声明**以什么身份登录**——三种入口对应三种能力面，
+         *     后端据此校验账号确实持有该身份。声明了但不匹配就拒绝，
+         *     而不是发一个什么都干不了的会话让用户自己去猜。
+         *
+         *     ``tenant_slug`` 指定登录后落在哪个租户——多租户用户
+         *     常常在几个租户里都有成员身份，不必每次登出再切。
          */
         LoginRequest: {
             /** Email */
             email: string;
             /** Password */
             password: string;
+            login_as?: components["schemas"]["LoginScope"] | null;
+            /** Tenant Slug */
+            tenant_slug?: string | null;
         };
+        /**
+         * LoginScope
+         * @description 登录身份。
+         *
+         *     **三个入口对应三张能力表**——平台管理员管全局，
+         *     租户管理员管本租户，租户操作员只管自己的项目。
+         * @enum {string}
+         */
+        LoginScope: "PLATFORM_ADMIN" | "TENANT_ADMIN" | "TENANT_OPERATOR";
         /** Page[ArtifactResponse] */
         Page_ArtifactResponse_: {
             /** Items */

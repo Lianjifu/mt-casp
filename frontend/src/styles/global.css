@@ -287,3 +287,199 @@ body {
   animation: mtcasp-shimmer 1.4s ease-in-out infinite;
   border-radius: var(--radius-sm);
 }
+
+/* ==========================================================================
+   登录页
+   左品牌区 + 右表单区的分屏。品牌区用深色渐变，
+   无论明暗主题都保持深色——品牌色在这里要压得住，而不是被主题反噬。
+   ========================================================================== */
+
+.login-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  background: var(--surface-canvas);
+}
+
+/* ---- 左：品牌区 ---- */
+.login-brand {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 48px 56px;
+  color: #fff;
+  isolation: isolate;
+  background:
+    radial-gradient(1100px 620px at 8% 4%, rgba(96, 165, 250, 0.5), transparent 62%),
+    radial-gradient(900px 700px at 92% 96%, rgba(37, 99, 235, 0.55), transparent 60%),
+    linear-gradient(155deg, #0a1120 0%, #101f38 48%, #070d18 100%);
+}
+
+/* 细网格——给纯渐变一点结构感，不然大色块发闷 */
+.login-brand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(circle at 30% 20%, #000 0%, transparent 78%);
+}
+
+/* 顶部一道极淡的高光，压住渐变的塑料感 */
+.login-brand::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(147, 197, 253, 0.55),
+    transparent
+  );
+}
+
+.login-brand__logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #60a5fa, #2563eb);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 19px;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+}
+
+.login-brand__headline {
+  font-size: 38px !important;
+  font-weight: 700 !important;
+  line-height: 1.18 !important;
+  letter-spacing: -0.02em;
+  color: #fff !important;
+  margin: 0 0 14px !important;
+  max-width: 15em;
+}
+
+.login-brand__lead {
+  font-size: 15px;
+  line-height: 1.75;
+  color: rgba(226, 232, 240, 0.76);
+  max-width: 30em;
+  margin: 0;
+}
+
+/* ---- 能力清单 ---- */
+.login-brand__features {
+  display: grid;
+  gap: 18px;
+  margin-top: 40px;
+}
+
+.login-brand__feature {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.login-brand__feature-icon {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  color: #bfdbfe;
+  background: rgba(147, 197, 253, 0.12);
+  border: 1px solid rgba(147, 197, 253, 0.22);
+}
+
+.login-brand__feature-title {
+  color: #f1f5f9;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.login-brand__feature-desc {
+  color: rgba(203, 213, 225, 0.68);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ---- 右：表单区 ---- */
+.login-form-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 40px;
+}
+
+.login-form-card {
+  width: 100%;
+  max-width: 388px;
+}
+
+.login-form-card__title {
+  font-size: 26px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.015em;
+  margin: 0 0 6px !important;
+}
+
+.login-form-card__hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin-bottom: 28px;
+}
+
+/* ---- 窄屏：品牌区收起，只留表单 ---- */
+@media (max-width: 991px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .login-brand {
+    display: none;
+  }
+
+  .login-form-pane {
+    padding: 32px 24px;
+  }
+}
+
+/* 窄屏下品牌区没了，得在小屏补一个标识——不然用户不知道这是哪个系统 */
+.login-form-brand {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+}
+
+@media (max-width: 991px) {
+  .login-form-brand {
+    display: flex;
+  }
+}
+
+.login-form-brand__mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-600));
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+}
+

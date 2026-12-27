@@ -27,6 +27,10 @@ DB_USER="${DB_USER:-mtcasp}"
 DB_PASSWORD="${DB_PASSWORD:-mtcasp}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-ChangeMe123!}"
+#: 另两个登录入口的账号——登录页按身份分了入口，
+#: 每个入口都得有账号能登进去
+TENANT_ADMIN_EMAIL="${TENANT_ADMIN_EMAIL:-tenant-admin@example.com}"
+TENANT_OPERATOR_EMAIL="${TENANT_OPERATOR_EMAIL:-tenant-operator@example.com}"
 
 WORKSPACE_ROOT="${WORKSPACE_ROOT:-$RUN_DIR/workspace}"
 STATE_DB_PATH="${STATE_DB_PATH:-$RUN_DIR/executor-state/state.db}"
@@ -169,6 +173,19 @@ do_up() {
     --admin --project dft --project-name "第一性原理" \
     --solver-path "$SOLVER_PATH"
 
+  # **三个登录入口各要一个账号**——登录页按身份分了入口，
+  # 只有一个账号的话另外两个入口永远登不进去。
+  log "准备租户管理员与租户操作员账号…"
+  "$PYTHON" -m mtcasp.tools.seed \
+    --tenant demo --email "$TENANT_ADMIN_EMAIL" --password "$ADMIN_PASSWORD" \
+    --role TENANT_ADMIN --display-name "租户管理员" \
+    --no-example-software --solver-path "$SOLVER_PATH"
+  "$PYTHON" -m mtcasp.tools.seed \
+    --tenant demo --email "$TENANT_OPERATOR_EMAIL" --password "$ADMIN_PASSWORD" \
+    --role RESEARCHER --display-name "租户操作员" \
+    --join-project dft --project-role RESEARCHER \
+    --no-example-software --solver-path "$SOLVER_PATH"
+
   log "注册本地集群…"
   "$PYTHON" -m mtcasp.tools.register_cluster \
     --platform-url "http://localhost:$API_PORT" \
@@ -206,8 +223,15 @@ do_up() {
   前端      http://localhost:$FRONTEND_PORT
   后端      http://localhost:$API_PORT
   探活      curl http://localhost:$API_PORT/healthz
-  登录账号  $ADMIN_EMAIL / $ADMIN_PASSWORD
   日志      $LOG_DIR
+
+登录账号（按登录页的三个入口分）：
+
+  平台管理员    $ADMIN_EMAIL / $ADMIN_PASSWORD
+  租户管理员    $TENANT_ADMIN_EMAIL / $ADMIN_PASSWORD
+  租户操作员    $TENANT_OPERATOR_EMAIL / $ADMIN_PASSWORD
+
+  两个租户账号登录时要填租户标识：demo
 
 停止：$0 down
 EOF
