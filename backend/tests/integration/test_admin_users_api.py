@@ -71,16 +71,12 @@ def member_headers(client: TestClient, workspace: dict[str, Any]) -> dict[str, s
 # ---- 权限 ----
 
 
-def test_non_admin_cannot_list_users(
-    client: TestClient, member_headers: dict[str, str]
-) -> None:
+def test_non_admin_cannot_list_users(client: TestClient, member_headers: dict[str, str]) -> None:
     response = client.get("/api/v1/admin/users", headers=member_headers)
     assert response.status_code == 403, response.text
 
 
-def test_non_admin_cannot_create_user(
-    client: TestClient, member_headers: dict[str, str]
-) -> None:
+def test_non_admin_cannot_create_user(client: TestClient, member_headers: dict[str, str]) -> None:
     response = client.post(
         "/api/v1/admin/users",
         headers=member_headers,
@@ -102,9 +98,7 @@ def test_list_users_returns_all_users(
     assert "users-member@example.com" in emails
 
 
-def test_list_users_filters_by_tenant(
-    client: TestClient, admin_headers: dict[str, str]
-) -> None:
+def test_list_users_filters_by_tenant(client: TestClient, admin_headers: dict[str, str]) -> None:
     """按租户筛——只出该租户里的人。"""
     created = client.post(
         "/api/v1/admin/tenants",
@@ -119,9 +113,7 @@ def test_list_users_filters_by_tenant(
     assert response.json()["items"] == []
 
 
-def test_list_users_searches_by_keyword(
-    client: TestClient, admin_headers: dict[str, str]
-) -> None:
+def test_list_users_searches_by_keyword(client: TestClient, admin_headers: dict[str, str]) -> None:
     response = client.get("/api/v1/admin/users?q=member", headers=admin_headers)
     assert response.status_code == 200, response.text
     items = response.json()["items"]
@@ -139,9 +131,7 @@ def test_create_user_with_membership(
             "email": "newcomer@example.com",
             "display_name": "新同事",
             "password": "Newcomer123",
-            "memberships": [
-                {"tenant_id": str(workspace["tenant_id"]), "role": "RESEARCHER"}
-            ],
+            "memberships": [{"tenant_id": str(workspace["tenant_id"]), "role": "RESEARCHER"}],
         },
     )
     assert response.status_code == 201, response.text
@@ -257,9 +247,7 @@ def test_delete_user(
 def test_cannot_delete_self(
     client: TestClient, admin_headers: dict[str, str], workspace: dict[str, Any]
 ) -> None:
-    response = client.delete(
-        f"/api/v1/admin/users/{workspace['admin_id']}", headers=admin_headers
-    )
+    response = client.delete(f"/api/v1/admin/users/{workspace['admin_id']}", headers=admin_headers)
     assert response.status_code == 409, response.text
 
 

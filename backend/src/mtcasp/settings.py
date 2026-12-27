@@ -253,6 +253,27 @@ class Settings(BaseSettings):
     executor_heartbeat_seconds: int = 30
     executor_workspace_root: str = "/workspace"
 
+    # 交互式会话
+    #: 会话节点的默认镜像。**镜像里要带 sshd**——
+    #: SSH 接入靠它，Web 终端走容器 exec，不需要。
+    session_image: str = "mtcasp-session:local"
+    #: 承载会话节点的容器运行时（docker / podman）
+    session_runtime: str = "docker"
+    #: 会话节点的默认时限（秒）
+    session_default_ttl_seconds: int = 3600
+    #: 会话时限上限（秒）
+    session_max_ttl_seconds: int = 86_400
+    #: 会话节点对外暴露的地址——默认本机回环
+    session_host: str = "127.0.0.1"
+    #: 会话工作区的根目录（挂进容器）
+    session_workspace_root: Path = Path("/tmp/mtcasp-sessions")  # noqa: S108 - 沙箱工作区
+    #: 单次命令执行的超时上限（秒）
+    session_command_timeout_seconds: int = 60
+    #: 文件管理单次上传的大小上限（字节）
+    file_manager_max_upload_bytes: int = 104_857_600
+    #: 知识库单次上传的大小上限（字节）
+    knowledge_max_upload_bytes: int = 20_971_520
+
     @field_validator("log_level")
     @classmethod
     def _normalize_log_level(cls, value: str) -> str:

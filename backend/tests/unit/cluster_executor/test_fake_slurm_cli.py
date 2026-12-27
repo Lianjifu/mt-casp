@@ -188,13 +188,9 @@ def test_squeue_reports_nothing_when_the_queue_is_empty(
     assert capsys.readouterr().out.strip() == ""
 
 
-def test_squeue_reports_one_row_per_job(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_squeue_reports_one_row_per_job(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """每个作业一行——``%C`` 是「已分配核数/空闲核数」。"""
-    script = _write_script_with_logs(
-        tmp_path, tmp_path / "logs", body="sleep 5"
-    )
+    script = _write_script_with_logs(tmp_path, tmp_path / "logs", body="sleep 5")
     _submit(script, tmp_path, capsys)
     capsys.readouterr()
 

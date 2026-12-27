@@ -46,6 +46,12 @@ export const queryKeys = {
   adminUsers: (params?: unknown) => ['admin-users', params] as const,
   resourcePools: () => ['resource-pools'] as const,
   permissions: () => ['permissions'] as const,
+  knowledgeBases: (params?: unknown) => ['knowledge-bases', params] as const,
+  knowledgeBase: (id: string) => ['knowledge-base', id] as const,
+  projectFiles: (projectId: string, parentId?: string) =>
+    ['project-files', projectId, parentId ?? 'root'] as const,
+  sessions: (params?: unknown) => ['sessions', params] as const,
+  session: (id: string) => ['session', id] as const,
 }
 
 export type JobResponse = Schemas['JobResponse']

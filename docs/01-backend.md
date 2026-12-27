@@ -756,7 +756,108 @@ CREATE TABLE audit_logs (
 CREATE INDEX ON audit_logs (tenant_id, created_at DESC);
 ```
 
-### 2.8 消息、Executor 命令与幂等
+### 2.8 知识库、项目文件树与交互式会话
+
+```sql
+-- 知识库：租户级的资料库
+CREATE TABLE knowledge_bases (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  slug          text NOT NULL,
+  name          text NOT NULL,
+  description   text,
+  status        text NOT NULL DEFAULT 'ACTIVE',
+  created_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, slug)
+);
+
+CREATE TABLE knowledge_documents (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  knowledge_base_id uuid NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+  title         text NOT NULL,
+  filename      text,
+  source        text NOT NULL DEFAULT 'MANUAL',   -- MANUAL | UPLOAD
+  content_type  text,
+  size_bytes    bigint NOT NULL DEFAULT 0,
+  object_key    text,                              -- 正文在对象存储里的键
+  status        text NOT NULL DEFAULT 'READY',
+  chunk_count   integer NOT NULL DEFAULT 0,
+  error_message text,
+  created_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE knowledge_chunks (                  -- 检索的最小单位
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  knowledge_base_id uuid NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+  document_id   uuid NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+  ordinal       integer NOT NULL DEFAULT 0,      -- 在文档中的序号
+  content       text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- 项目文件树：目录与文件同表，用 parent_id 自引用
+CREATE TABLE project_files (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  project_id    uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_id     uuid REFERENCES project_files(id) ON DELETE CASCADE,
+  name          text NOT NULL,
+  kind          text NOT NULL DEFAULT 'FILE',    -- FOLDER | FILE
+  object_key    text,
+  size_bytes    bigint NOT NULL DEFAULT 0,
+  content_type  text,
+  checksum_sha256 text,
+  created_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+-- 同目录不能重名。根目录与子目录各一个部分唯一索引——
+-- Postgres 里 NULL 不等于 NULL，混在一个约束里根目录会漏判重名
+CREATE UNIQUE INDEX uq_project_files_root_name
+  ON project_files (project_id, name) WHERE parent_id IS NULL;
+CREATE UNIQUE INDEX uq_project_files_child_name
+  ON project_files (project_id, parent_id, name) WHERE parent_id IS NOT NULL;
+
+-- 交互式会话：临时分配的计算节点
+CREATE TABLE interactive_sessions (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  project_id    uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  owner_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name          text NOT NULL,
+  image         text NOT NULL,                   -- 运行环境镜像
+  cpu_cores     integer NOT NULL DEFAULT 2,
+  mem_mb        integer NOT NULL DEFAULT 4096,
+  gpu_count     integer NOT NULL DEFAULT 0,
+  partition     text,
+  status        text NOT NULL DEFAULT 'PENDING',
+  node_name     text,
+  endpoint      text,
+  ssh_port      integer,
+  ssh_username  text,
+  access_secret text,                            -- 一次性沙箱节点的访问口令
+  container_name text,
+  error_message text,
+  expires_at    timestamptz,                      -- 到点回收
+  released_at   timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+```
+
+**三张表的取舍**
+
+- **知识库属于租户，不属于项目**：资料跨课题复用，绑到项目上等于逼每个课题重传一遍。
+- **目录不是另一张表**：目录就是 `project_files.kind='FOLDER'` 的行，
+  少一张表就少一处"两边的目录对不上"的可能。
+- **会话不是作业**：作业跑完就走，会话要人盯着手动调参，
+  所以有时限、到点主动回收。
+
+### 2.9 消息、Executor 命令与幂等
 
 ```sql
 -- Transactional Outbox：与业务写同事务提交
@@ -1096,6 +1197,68 @@ GET    /api/v1/artifacts?project_id=&kind=&metadata=&q=&from=&to=&cursor=
 GET    /api/v1/artifacts/{artifact_id}      文件详情（含元数据与校验和）
 POST   /api/v1/artifacts/batch-download-urls  批量生成下载 URL（按权限逐条校验）
 ```
+
+**项目文件树**
+
+```
+GET    /api/v1/projects/{project_id}/files?parent_id=&q=  列出目录内容（文件夹在前）
+POST   /api/v1/projects/{project_id}/folders         新建目录
+POST   /api/v1/projects/{project_id}/files            上传文件（multipart）
+POST   /api/v1/projects/{project_id}/files/{id}/rename  重命名
+DELETE /api/v1/projects/{project_id}/files/{id}       删除（目录递归删子树）
+GET    /api/v1/projects/{project_id}/files/{id}/download-url  取限时下载 URL
+```
+
+- **目录不是另一张表**——目录就是 `project_files.kind='FOLDER'` 的行，
+  用 `parent_id` 自引用形成树。少一张表就少一处"两边的目录对不上"的可能。
+- **同目录不能重名**：根目录与子目录各一个部分唯一索引——
+  Postgres 里 `NULL` 不等于 `NULL`，混在一个约束里根目录会漏判重名。
+- **删目录要自己清对象存储**：数据库靠 `ON DELETE CASCADE` 删行，
+  但对象存储里的字节不会跟着走，得逐个删。
+
+**知识库**
+
+```
+GET    /api/v1/knowledge-bases?cursor=&q=      知识库列表（租户内游标分页）
+POST   /api/v1/knowledge-bases                 新建知识库
+GET    /api/v1/knowledge-bases/{id}            知识库详情
+PATCH  /api/v1/knowledge-bases/{id}            改名 / 改描述 / 停用
+DELETE /api/v1/knowledge-bases/{id}            删除（级联删文档与切片）
+GET    /api/v1/knowledge-bases/{id}/documents?cursor=  文档列表
+POST   /api/v1/knowledge-bases/{id}/documents  录入文档（标题 + 正文）
+POST   /api/v1/knowledge-bases/{id}/documents/upload  上传文档（txt/md）
+DELETE /api/v1/knowledge-bases/{id}/documents/{doc_id}  删除文档
+GET    /api/v1/knowledge-bases/{id}/search?q=&limit=     检索
+```
+
+- **知识库属于租户，不属于项目**——资料是跨课题复用的，
+  绑到项目上等于逼每个课题重复上传一遍。
+- **检索的最小单位是切片**：正文按段落切块入库（约 400 字一块），
+  命中的是块不是整篇，返回时带上下文片段。
+- **检索先做关键词匹配，不上向量库**：中文按子串命中，命中词越多排得越前。
+  语义检索是后面的事，先把"能搜到、搜得准、看得懂命中在哪"做扎实。
+
+**交互式会话**
+
+```
+GET    /api/v1/sessions?cursor=&status=        会话列表
+POST   /api/v1/sessions                        申请会话（分配节点）
+GET    /api/v1/sessions/{id}                   会话详情
+POST   /api/v1/sessions/{id}/release           释放会话（幂等）
+POST   /api/v1/sessions/{id}/access            取 SSH 接入凭据（仅 owner）
+POST   /api/v1/sessions/{id}/exec              在节点上执行一条命令
+WS     /api/v1/sessions/{id}/terminal          Web 终端（凭据走 query token）
+```
+
+- **会话不是作业**：作业跑完就走，会话要人盯着手动调参，
+  所以**有时限，到点主动回收**——不等用户想起来关。
+- **节点承载是可替换的**：`SessionNodeProvider` 协议 + 本机 docker 实现。
+  本机实现是开发环境的落地方式，生产应当由集群侧分配节点，
+  协议不变、只换实现。
+- **凭据不进列表与详情响应**：口令单独走 `/access` 接口，且只有会话 owner 能取。
+- **Web 终端用口令鉴权**：口令随会话释放而失效，断连即止。
+- **远程桌面本期不做**：要带 X11 的镜像与 guacamole 类代理，
+  先把 SSH 与 Web 终端做扎实。
 
 
 **Executor 接口（仅服务凭据）**

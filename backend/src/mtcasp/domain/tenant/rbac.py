@@ -44,6 +44,14 @@ class Capability(StrEnum):
     CLUSTER_MANAGE = "cluster.manage"
     #: 单价簿管理——只有平台管理员有这个能力
     PRICE_MANAGE = "price.manage"
+    #: 读知识库
+    KNOWLEDGE_READ = "knowledge.read"
+    #: 维护知识库（建库、传文档、删文档）
+    KNOWLEDGE_WRITE = "knowledge.write"
+    #: 看交互式会话
+    SESSION_READ = "session.read"
+    #: 开交互式会话、释放会话
+    SESSION_WRITE = "session.write"
 
 
 _VIEW_ONLY: frozenset[Capability] = frozenset(
@@ -53,6 +61,8 @@ _VIEW_ONLY: frozenset[Capability] = frozenset(
         Capability.FILE_READ,
         Capability.TEMPLATE_READ,
         Capability.RESOURCE_READ,
+        Capability.KNOWLEDGE_READ,
+        Capability.SESSION_READ,
     }
 )
 
@@ -69,6 +79,10 @@ _RESEARCHER: frozenset[Capability] = frozenset(
         Capability.FILE_WRITE,
         Capability.TEMPLATE_READ,
         Capability.RESOURCE_READ,
+        Capability.KNOWLEDGE_READ,
+        Capability.KNOWLEDGE_WRITE,
+        Capability.SESSION_READ,
+        Capability.SESSION_WRITE,
     }
 )
 

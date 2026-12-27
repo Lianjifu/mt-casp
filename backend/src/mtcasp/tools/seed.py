@@ -161,17 +161,81 @@ def _seed(
             raise NotFoundError(f"项目不存在: {join_project_slug}")
         existing = {member.user_id for member in projects.list_members(tenant.id, project.id)}
         if user.id not in existing:
-            projects.add_member(
-                project_id=project.id, user_id=user.id, role=project_role
-            )
+            projects.add_member(project_id=project.id, user_id=user.id, role=project_role)
 
     if example_software:
         _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
+
+    _seed_demo_knowledge_base(session, tenant_id=tenant.id, created_by=user.id)
 
     print(
         f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
         f"平台管理员={is_platform_admin} / 租户角色={tenant_role.value}"
     )
+
+
+#: 演示知识库里的那份材料。**放的是真内容**——
+#: 空库登进来看到空知识库，没人知道这东西能干什么。
+_DEMO_KNOWLEDGE_DOCUMENT = """\
+mt-casp 平台使用说明（演示材料）
+
+一、平台做什么
+mt-casp 是多租户的科研算力调度平台。租户之间数据隔离，课题组是组织与授权维度，
+项目才是数据边界。任务提交后由调度器派发到集群执行，产物按保留策略归档。
+
+二、怎么提任务
+在「作业管理」里新建作业：先选项目与模板，再填参数与资源规格，
+最后确认输入文件。提交后任务进入队列，调度器按配额与资源池容量派发。
+
+三、怎么找结果
+任务结束后产物进入数据管理（产物检索），可按项目、类型、元数据过滤，
+再按保留策略决定留多久。保留期外由协调器按周期清理。
+
+四、临时手动调试
+交互式会话会临时分配一台带时限的计算节点，在时限内开放 SSH 与 Web 终端，
+适合手动调参和实时查看仿真过程。时限到了节点自动回收，不等人。
+"""
+
+
+def _seed_demo_knowledge_base(
+    session: Session, *, tenant_id: uuid.UUID, created_by: uuid.UUID
+) -> None:
+    """建一个演示知识库与一份材料（幂等）。"""
+    from mtcasp.infrastructure.db.knowledge_repositories import (
+        KnowledgeBaseRepository,
+        KnowledgeChunkRepository,
+        KnowledgeDocumentRepository,
+    )
+    from mtcasp.interfaces.api.routers.knowledge_bases import split_into_chunks
+
+    bases = KnowledgeBaseRepository(session)
+    base = bases.get_by_slug(tenant_id=tenant_id, slug="demo-handbook")
+    if base is None:
+        base = bases.create(
+            tenant_id=tenant_id,
+            slug="demo-handbook",
+            name="平台使用手册",
+            description="演示用的平台说明材料",
+            created_by=created_by,
+        )
+
+    documents = KnowledgeDocumentRepository(session)
+    existing = {document.title for document in documents.list_for_base(knowledge_base_id=base.id)}
+    if "平台使用说明（演示材料）" in existing:
+        return
+    document = documents.create(
+        knowledge_base_id=base.id,
+        title="平台使用说明（演示材料）",
+        source="MANUAL",
+        created_by=created_by,
+    )
+    chunks = split_into_chunks(_DEMO_KNOWLEDGE_DOCUMENT)
+    KnowledgeChunkRepository(session).replace(
+        knowledge_base_id=base.id,
+        document_id=document.id,
+        contents=chunks,
+    )
+    documents.set_chunk_count(document_id=document.id, chunk_count=len(chunks))
 
 
 def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_path: str) -> None:

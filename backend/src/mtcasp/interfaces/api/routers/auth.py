@@ -143,18 +143,14 @@ def _login_capabilities(
             is_platform_admin=is_platform_admin,
         )
         projects = ProjectRepository(session)
-        for project_role in projects.list_member_roles(
-            tenant_id=tenant_id, user_id=user_id
-        ):
+        for project_role in projects.list_member_roles(tenant_id=tenant_id, user_id=user_id):
             capabilities |= resolve_capabilities(project_role=project_role)
     if not tenant_roles and is_platform_admin:
         capabilities |= resolve_capabilities(is_platform_admin=True)
     return frozenset(capabilities)
 
 
-def _pick_tenant(
-    tenants: list[TenantSummary], tenant_slug: str | None
-) -> uuid.UUID | None:
+def _pick_tenant(tenants: list[TenantSummary], tenant_slug: str | None) -> uuid.UUID | None:
     """挑出登录后落在哪个租户。
 
     **指定了 slug 就按 slug 走**——多租户用户不必每次登出再切。

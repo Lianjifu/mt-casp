@@ -26,6 +26,10 @@ export const CAPABILITIES = [
   'resource.read',
   'cluster.manage',
   'price.manage',
+  'knowledge.read',
+  'knowledge.write',
+  'session.read',
+  'session.write',
 ] as const
 
 export type Capability = (typeof CAPABILITIES)[number]

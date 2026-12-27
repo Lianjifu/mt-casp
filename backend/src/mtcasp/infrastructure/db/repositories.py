@@ -292,9 +292,7 @@ class MembershipRepository:
         rows = self._session.execute(stmt).all()
         return [(_to_user(user), TenantRole(role)) for user, role in rows]
 
-    def update_role(
-        self, *, tenant_id: uuid.UUID, user_id: uuid.UUID, role: TenantRole
-    ) -> None:
+    def update_role(self, *, tenant_id: uuid.UUID, user_id: uuid.UUID, role: TenantRole) -> None:
         """改成员角色。"""
         stmt = (
             update(MembershipModel)
@@ -423,19 +421,19 @@ class ProjectRepository:
         role = self._session.execute(stmt).scalar_one_or_none()
         return ProjectRole(role) if role else None
 
-    def list_member_roles(
-        self, *, tenant_id: uuid.UUID, user_id: uuid.UUID
-    ) -> list[ProjectRole]:
+    def list_member_roles(self, *, tenant_id: uuid.UUID, user_id: uuid.UUID) -> list[ProjectRole]:
         """列出用户在某租户内所有项目里的角色。
 
         **登录时要一次性拿全**——前端靠能力集合决定显示哪些菜单，
         只算租户级能力的话，普通研究员登录后看到的是空菜单。
         """
-        stmt = select(ProjectMemberModel.role).join(
-            ProjectModel, ProjectModel.id == ProjectMemberModel.project_id
-        ).where(
-            ProjectModel.tenant_id == tenant_id,
-            ProjectMemberModel.user_id == user_id,
+        stmt = (
+            select(ProjectMemberModel.role)
+            .join(ProjectModel, ProjectModel.id == ProjectMemberModel.project_id)
+            .where(
+                ProjectModel.tenant_id == tenant_id,
+                ProjectMemberModel.user_id == user_id,
+            )
         )
         return [ProjectRole(role) for role in self._session.execute(stmt).scalars().all()]
 
@@ -455,7 +453,7 @@ class ProjectRepository:
     ) -> list[uuid.UUID]:
         """用户可访问的项目 ID 集合。
 
-        三条路径求并集：项目成员、所属课题组��的项目、
+        三条路径求并集：项目成员、所属课题组管理的项目、
         被共享给用户所在组的项目。
 
         **租户管理员不受限**——他们在租户内能看见全部项目，

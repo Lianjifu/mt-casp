@@ -21,6 +21,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -1162,6 +1163,154 @@ class WorkflowStep(Base):
     __table_args__ = (UniqueConstraint("run_id", "step_index", name="uq_workflow_steps_run_index"),)
 
 
+class KnowledgeBase(Base, TimestampMixin):
+    """知识库：租户内的一组文档，供检索与问答。
+
+    **知识库属于租户，不属于项目**——资料是跨课题复用的，
+    绑到项目上就等于逼着每个课题重复上传一遍。
+    """
+
+    __tablename__ = "knowledge_bases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "slug", name="uq_knowledge_bases_tenant_id_slug"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class KnowledgeDocument(Base, TimestampMixin):
+    """知识库里的一个文档。"""
+
+    __tablename__ = "knowledge_documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: MANUAL（直接贴正文）或 UPLOAD（上传文件）
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="MANUAL")
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    #: 正文在对象存储里的键（上传的文档才有）
+    object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="READY")
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class KnowledgeChunk(Base):
+    """文档切片。检索的最小单位。"""
+
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    #: 切片在文档中的序号
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ProjectFile(Base, TimestampMixin):
+    """项目内的文件节点。
+
+    **目录也是一条记录**——用 ``parent_id`` 自引用形成树，
+    不用路径字符串当主键：改名、移动都要改一堆行的风险太大。
+    """
+
+    __tablename__ = "project_files"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    #: 父目录。为空表示根目录下的节点。
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_files.id", ondelete="CASCADE"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: FOLDER 或 FILE
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="FILE")
+    #: 文件正文在对象存储里的键（目录没有）
+    object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class InteractiveSession(Base, TimestampMixin):
+    """交互式会话：临时分配的一台计算节点。
+
+    **会话不是作业**——作业跑完就走，会话要人盯着手动调参，
+    所以有时限，到点要主动回收。
+    """
+
+    __tablename__ = "interactive_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 运行环境镜像标识
+    image: Mapped[str] = mapped_column(String(255), nullable=False)
+    cpu_cores: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    mem_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=4096)
+    gpu_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: 目标分区（集群侧分配时用）
+    partition: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: PENDING → RUNNING → EXPIRED / RELEASED / FAILED
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    #: 分配到的节点与接入信息
+    node_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    endpoint: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ssh_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ssh_username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: 节点侧访问口令。**只对一次性沙箱节点有意义**——
+    #: 节点随会话一起销毁，口令跟着失效。
+    access_secret: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: 承载节点的本机容器名
+    container_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    #: 会话时限。到点回收，不等人。
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class OutboxEvent(Base):
     """事务性发件箱。与业务写同事务提交，异步发布。"""
 
@@ -1261,3 +1410,38 @@ Index("ix_batch_jobs_job_id", BatchJob.job_id)
 Index("ix_jobs_batch_id", Job.batch_id)
 Index("ix_workflow_runs_tenant_created", WorkflowRun.tenant_id, WorkflowRun.created_at.desc())
 Index("ix_workflow_steps_job_id", WorkflowStep.job_id)
+Index("ix_knowledge_bases_tenant_created", KnowledgeBase.tenant_id, KnowledgeBase.created_at.desc())
+Index(
+    "ix_knowledge_documents_kb_created",
+    KnowledgeDocument.knowledge_base_id,
+    KnowledgeDocument.created_at.desc(),
+)
+Index("ix_knowledge_chunks_kb_id", KnowledgeChunk.knowledge_base_id)
+Index("ix_knowledge_chunks_document_id", KnowledgeChunk.document_id)
+Index("ix_project_files_project_id", ProjectFile.project_id)
+Index("ix_project_files_parent_id", ProjectFile.parent_id)
+# 同一目录下不能有重名——根目录与子目录各建一个唯一索引，
+# 因为 Postgres 里 NULL 不等于 NULL，混在一个约束里根目录会漏判重名
+Index(
+    "uq_project_files_root_name",
+    ProjectFile.project_id,
+    ProjectFile.name,
+    unique=True,
+    postgresql_where=text("parent_id IS NULL"),
+)
+Index(
+    "uq_project_files_child_name",
+    ProjectFile.project_id,
+    ProjectFile.parent_id,
+    ProjectFile.name,
+    unique=True,
+    postgresql_where=text("parent_id IS NOT NULL"),
+)
+Index(
+    "ix_interactive_sessions_tenant_created",
+    InteractiveSession.tenant_id,
+    InteractiveSession.created_at.desc(),
+)
+Index("ix_interactive_sessions_project_id", InteractiveSession.project_id)
+Index("ix_interactive_sessions_owner_user_id", InteractiveSession.owner_user_id)
+Index("ix_interactive_sessions_status", InteractiveSession.status)

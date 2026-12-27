@@ -31,6 +31,7 @@ import { ApplicationDetailPage } from '@/features/catalog/ApplicationDetailPage'
 import { CatalogPage } from '@/features/catalog/CatalogPage'
 import { DashboardPage } from '@/features/dashboard/DashboardPage'
 import { ArtifactSearchPage } from '@/features/files/ArtifactSearchPage'
+import { FileManagerPage } from '@/features/files/FileManagerPage'
 import { BatchCreatePage } from '@/features/batch/BatchCreatePage'
 import { BatchDetailPage } from '@/features/batch/BatchDetailPage'
 import { BatchListPage } from '@/features/batch/BatchListPage'
@@ -38,9 +39,13 @@ import { GroupsPage } from '@/features/groups/GroupsPage'
 import { JobCreatePage } from '@/features/job-create/JobCreatePage'
 import { JobDetailPage } from '@/features/job-center/JobDetailPage'
 import { JobListPage } from '@/features/job-center/JobListPage'
+import { KnowledgeBaseDetailPage } from '@/features/knowledge/KnowledgeBaseDetailPage'
+import { KnowledgeBaseListPage } from '@/features/knowledge/KnowledgeBaseListPage'
 import { PermissionsPage } from '@/features/permissions/PermissionsPage'
 import { ProjectDetailPage } from '@/features/projects/ProjectDetailPage'
 import { ProjectListPage } from '@/features/projects/ProjectListPage'
+import { SessionDetailPage } from '@/features/sessions/SessionDetailPage'
+import { SessionListPage } from '@/features/sessions/SessionListPage'
 import { UsagePage } from '@/features/usage/UsagePage'
 import { WorkflowCreatePage } from '@/features/workflows/WorkflowCreatePage'
 import { WorkflowDetailPage } from '@/features/workflows/WorkflowDetailPage'
@@ -121,7 +126,47 @@ export const router = createBrowserRouter([
         path: 'files',
         element: (
           <RequireCapability capability="file.read">
+            <FileManagerPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'artifacts',
+        element: (
+          <RequireCapability capability="file.read">
             <ArtifactSearchPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'knowledge',
+        element: (
+          <RequireCapability capability="knowledge.read">
+            <KnowledgeBaseListPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'knowledge/:kbId',
+        element: (
+          <RequireCapability capability="knowledge.read">
+            <KnowledgeBaseDetailPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'sessions',
+        element: (
+          <RequireCapability capability="session.read">
+            <SessionListPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'sessions/:sessionId',
+        element: (
+          <RequireCapability capability="session.read">
+            <SessionDetailPage />
           </RequireCapability>
         ),
       },

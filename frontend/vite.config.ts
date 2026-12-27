@@ -16,7 +16,9 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
-      '/api': { target: backend, changeOrigin: true },
+      // **ws: true 是终端必需的**——交互式终端走 WebSocket，
+      // 不开这个开关代理不会升级连接，握手直接失败
+      '/api': { target: backend, changeOrigin: true, ws: true },
     },
   },
   build: {

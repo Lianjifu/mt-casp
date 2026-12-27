@@ -44,6 +44,7 @@ PYTHON="${PYTHON:-$REPO_ROOT/backend/.venv/bin/python}"
 
 log() { printf '\033[36m[dev]\033[0m %s\n' "$*"; }
 err() { printf '\033[31m[dev]\033[0m %s\n' "$*" >&2; }
+warn() { printf '\033[33m[dev]\033[0m %s\n' "$*" >&2; }
 
 # ---- 进程管理 ----
 
@@ -159,6 +160,15 @@ do_up() {
   prepare_solver
 
   backend_env
+
+  # **会话节点镜像**——交互式会话要一台带 sshd 的节点，
+  # 镜像不存在就建一个（已有则脚本自己跳过）
+  if command -v docker >/dev/null 2>&1; then
+    "$REPO_ROOT/deploy/dev/build-session-image.sh" || \
+      warn "会话节点镜像没建起来——交互式会话会用不了，其余功能不受影响"
+  else
+    warn "本机没有 docker，跳过会话节点镜像——交互式会话不可用"
+  fi
 
   log "起后端四个进程…"
   start_process api "$PYTHON" -m mtcasp.entrypoints.api
