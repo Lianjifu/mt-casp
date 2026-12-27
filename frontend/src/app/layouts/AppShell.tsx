@@ -16,7 +16,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { logout as logoutRequest } from '@/api/auth'
 import { getRefreshToken } from '@/api/client'
-import type { MenuItem } from '@/app/menus'
+import type { MenuGroup } from '@/app/menus'
 import { useAuthStore, useIsPlatformAdmin } from '@/store/auth'
 import { useUiStore } from '@/store/ui'
 
@@ -24,7 +24,7 @@ const { Header, Sider, Content } = Layout
 
 interface AppShellProps {
   title: string
-  menu: MenuItem[]
+  menu: MenuGroup[]
   /** 顶栏右侧额外内容 */
   extra?: ReactNode
 }
@@ -43,14 +43,38 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
   const user = useAuthStore((state) => state.user)
   const isPlatformAdmin = useIsPlatformAdmin()
 
-  const visible = menu.filter((item) => !item.capability || capabilities.includes(item.capability))
+  /**
+   * 按能力过滤后的分组。
+   *
+   * **一个条目都不剩的分组整个丢掉**——留个空标题在那里，
+   * 用户会以为下面有东西没显示出来。
+   */
+  const groups = menu
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) => !item.capability || capabilities.includes(item.capability),
+      ),
+    }))
+    .filter((group) => group.items.length > 0)
 
+  /**
+   * 当前选中项的 **key**。
+   *
+   * **要的是 key 不是 path**——``Menu`` 的 ``selectedKeys`` 按 key 匹配，
+   * 传 path 进去永远选不中，当前页在侧栏里就不会高亮。
+   * 路径最长优先：``/projects`` 与 ``/projects/:id`` 都命中时取后者。
+   */
   const selectedKey =
-    visible
-      .map((item) => item.path)
-      .filter((path): path is string => Boolean(path))
-      .filter((path) => location.pathname === path || location.pathname.startsWith(`${path}/`))
-      .sort((a, b) => b.length - a.length)[0] ?? ''
+    groups
+      .flatMap((group) => group.items)
+      .filter(
+        (item) =>
+          item.path &&
+          (location.pathname === item.path ||
+            location.pathname.startsWith(`${item.path}/`)),
+      )
+      .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]?.key ?? ''
 
   /** 切租户后清空查询缓存——避免上一个租户的数据串台。 */
   function handleTenantChange(tenantId: string) {
@@ -144,12 +168,30 @@ export function AppShell({ title, menu, extra }: AppShellProps) {
           mode="inline"
           selectedKeys={selectedKey ? [selectedKey] : []}
           style={{ background: 'transparent', paddingTop: 8, borderInlineEnd: 'none' }}
-          items={visible.map((item) => ({
-            key: item.key,
-            icon: item.icon,
-            label: item.label,
-            onClick: () => navigate(item.path ?? '/'),
-          }))}
+          items={
+            collapsed
+              ? // **折叠时收成纯图标栏**——分组标题在折叠态会挤成一条竖排文字，
+                // 既难看又点不开，索性不分组。
+                groups.flatMap((group) =>
+                  group.items.map((item) => ({
+                    key: item.key,
+                    icon: item.icon,
+                    label: item.label,
+                    onClick: () => navigate(item.path ?? '/'),
+                  })),
+                )
+              : groups.map((group) => ({
+                  key: group.key,
+                  type: 'group' as const,
+                  label: <span className="menu-group-label">{group.label}</span>,
+                  children: group.items.map((item) => ({
+                    key: item.key,
+                    icon: item.icon,
+                    label: item.label,
+                    onClick: () => navigate(item.path ?? '/'),
+                  })),
+                }))
+          }
         />
       </Sider>
       <Layout style={{ background: 'var(--surface-canvas)' }}>

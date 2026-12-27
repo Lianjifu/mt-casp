@@ -142,6 +142,25 @@ body {
   text-transform: uppercase;
 }
 
+/* ---- 侧栏分组标题 ----
+   中文不用字距与全大写——加宽字距会把汉字拉散，看着别扭。
+   分组标题靠「更小更淡」与菜单项拉开层级。 */
+.menu-group-label {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.ant-menu-item-group-title {
+  padding: 12px 20px 4px !important;
+  background: transparent !important;
+}
+
+.ant-menu-item-group-title:not(:first-child) {
+  margin-top: 4px;
+}
+
 /* ---- 表格：去掉多余竖线，行高收紧 ---- */
 .app-table .ant-table-thead > tr > th {
   background: var(--surface-sunken);
