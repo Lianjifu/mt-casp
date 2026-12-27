@@ -15,6 +15,17 @@ Executor，任务能从提交一路走到 `SUCCEEDED`，不用真集群。
 | http://localhost:8020 | 后端 |
 | `admin@example.com` / `ChangeMe123!` | 演示账号（平台管理员） |
 
+演示账号会**直接列在登录页上**（`VITE_DEMO_ACCOUNTS=true`，由 `local-stack.sh` 注入），
+点一下就登录。三种身份各一个：
+
+| 账号 | 身份 | 登录后落在 |
+| --- | --- | --- |
+| `admin@example.com` | 平台管理员 | `/admin/tenants` |
+| `tenant-admin@example.com` | 租户管理员（租户 `demo`） | `/` |
+| `tenant-operator@example.com` | 租户操作员（租户 `demo`） | `/` |
+
+密码都是 `ChangeMe123!`。**生产构建不设 `VITE_DEMO_ACCOUNTS`，演示口令不进产物。**
+
 停止：`./deploy/dev/local-stack.sh down`，看状态：`./deploy/dev/local-stack.sh status`。
 
 ## 为什么需要它

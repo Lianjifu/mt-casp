@@ -18,13 +18,15 @@ import {
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { Alert, Button, Form, Input, Segmented, Space, Typography } from 'antd'
-import { useState } from 'react'
+import { Alert, Button, Form, Input, Segmented, Space, Tag, Typography } from 'antd'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { type LoginScope, login } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
+
+import type { DemoAccount } from './demoAccounts'
 
 interface LoginForm {
   email: string
@@ -96,39 +98,89 @@ export function LoginPage() {
   const [scope, setScope] = useState<LoginScope>('PLATFORM_ADMIN')
   const [error, setError] = useState<string>('')
   const [loading, setLoading] = useState(false)
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([])
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const setSession = useAuthStore((state) => state.setSession)
 
   const config = SCOPES.find((item) => item.key === scope) ?? SCOPES[0]
 
-  async function handleSubmit(values: LoginForm) {
+  /**
+   * 演示账号只在 ``VITE_DEMO_ACCOUNTS=true`` 时动态加载——
+   * 演示口令单独成块，生产构建里既不加载也不存在。
+   */
+  useEffect(() => {
+    if (import.meta.env.VITE_DEMO_ACCOUNTS !== 'true') return
+    let cancelled = false
+    void import('./demoAccounts').then((mod) => {
+      if (!cancelled) setDemoAccounts(mod.DEMO_ACCOUNTS)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  /** 登录成功后落地：优先用户带回来的 redirect，其次入口默认落点。 */
+  function finishLogin(session: Awaited<ReturnType<typeof login>>, fallback: string) {
+    setSession({
+      user: session.user,
+      tenants: session.tenants,
+      capabilities: session.capabilities ?? [],
+      // **用后端定的租户**——多租户用户不该被落在随便一个租户上。
+      currentTenantId: session.current_tenant_id ?? session.tenants[0]?.id ?? null,
+      tokens: session.tokens,
+    })
+    const redirect = params.get('redirect')
+    navigate(redirect ? decodeURIComponent(redirect) : fallback, { replace: true })
+  }
+
+  async function doLogin(input: {
+    email: string
+    password: string
+    loginAs: LoginScope
+    tenantSlug?: string
+  }) {
     setLoading(true)
     setError('')
     try {
       const session = await login({
-        email: values.email,
-        password: values.password,
-        login_as: scope,
-        ...(config.needsTenant && values.tenant_slug
-          ? { tenant_slug: values.tenant_slug }
-          : {}),
+        email: input.email,
+        password: input.password,
+        login_as: input.loginAs,
+        ...(input.tenantSlug ? { tenant_slug: input.tenantSlug } : {}),
       })
-      setSession({
-        user: session.user,
-        tenants: session.tenants,
-        capabilities: session.capabilities ?? [],
-        // **用后端定的租户**——多租户用户不该被落在随便一个租户上。
-        currentTenantId: session.current_tenant_id ?? session.tenants[0]?.id ?? null,
-        tokens: session.tokens,
-      })
-      const redirect = params.get('redirect')
-      navigate(redirect ? decodeURIComponent(redirect) : config.landing, { replace: true })
+      const target = SCOPES.find((item) => item.key === input.loginAs) ?? SCOPES[0]
+      finishLogin(session, target.landing)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败，请稍后再试')
     } finally {
       setLoading(false)
     }
+  }
+
+  async function handleSubmit(values: LoginForm) {
+    await doLogin({
+      email: values.email,
+      password: values.password,
+      loginAs: scope,
+      tenantSlug: config.needsTenant ? values.tenant_slug : undefined,
+    })
+  }
+
+  /** 演示账号一键直登：切到对应入口、填好表单、立刻提交。 */
+  function handleDemoLogin(account: DemoAccount) {
+    setScope(account.scope)
+    form.setFieldsValue({
+      email: account.email,
+      password: account.password,
+      tenant_slug: account.tenantSlug,
+    })
+    void doLogin({
+      email: account.email,
+      password: account.password,
+      loginAs: account.scope,
+      tenantSlug: account.tenantSlug,
+    })
   }
 
   /** 切入口时清掉上一个入口填的租户标识——字段含义不一样。 */
@@ -141,7 +193,7 @@ export function LoginPage() {
   return (
     <div className="login-shell">
       <aside className="login-brand">
-        <div>
+        <div className="login-brand__top">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="login-brand__logo">M</div>
             <div>
@@ -153,7 +205,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div>
+        <div className="login-brand__copy">
           <Typography.Title className="login-brand__headline">
             把算力调度变成
             <br />
@@ -176,7 +228,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div style={{ fontSize: 12, color: 'rgba(148,163,184,0.55)' }}>
+        <div className="login-brand__foot">
           多租户隔离 · 项目级授权 · 数据不出域
         </div>
       </aside>
@@ -248,6 +300,39 @@ export function LoginPage() {
               登录
             </Button>
           </Form>
+
+          {demoAccounts.length > 0 ? (
+            <div className="login-demo">
+              <div className="login-demo__head">
+                <span className="login-demo__title">演示账号</span>
+                <span className="login-demo__desc">点击直接登录，无需输入</span>
+              </div>
+              {demoAccounts.map((account) => (
+                <button
+                  key={account.email}
+                  type="button"
+                  className="login-demo__account"
+                  disabled={loading}
+                  onClick={() => handleDemoLogin(account)}
+                >
+                  <div className="login-demo__account-main">
+                    <span className="login-demo__account-label">
+                      <Tag color="blue" bordered={false}>
+                        {account.label}
+                      </Tag>
+                      <span className="login-demo__account-email">{account.email}</span>
+                    </span>
+                    <span className="login-demo__account-meta">
+                      {account.tenantSlug
+                        ? `租户 ${account.tenantSlug} · 密码 ${account.password}`
+                        : `密码 ${account.password}`}
+                    </span>
+                  </div>
+                  <span className="login-demo__account-action">一键登录</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <Space
             size={6}

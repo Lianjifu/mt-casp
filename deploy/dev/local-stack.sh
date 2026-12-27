@@ -210,6 +210,7 @@ do_up() {
     # **三个流全部重定向**——否则后台的 pnpm 仍持有本脚本的 stdout 管道，
     # 调用方会一直等脚本退出。
     ( cd "$REPO_ROOT/frontend" && exec env VITE_BACKEND_ORIGIN="http://localhost:$API_PORT" \
+        VITE_DEMO_ACCOUNTS="true" \
         pnpm dev --port "$FRONTEND_PORT" ) >"$LOG_DIR/frontend.log" 2>&1 < /dev/null &
     echo $! >"$PID_DIR/frontend.pid"
     log "前端已启动（PID $(pid_of frontend)），日志 $LOG_DIR/frontend.log"

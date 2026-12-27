@@ -93,7 +93,7 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | INF-08 | 统一异步/同步边界与任务进程入口骨架 | `entrypoints/{api,scheduler,worker,reconciler}.py` | INF-01 | 1.0 | 四个进程均可 `--help` 与优雅退出 |
 | INF-09 | 消息总线抽象（RabbitMQ + 内存实现） | `infrastructure/messaging/bus.py` | INF-08 | 1.5 | 同一用例可切换两种实现，测试用内存实现 |
 | INF-10 | 对象存储客户端封装（分片上传 + 校验和） | `infrastructure/object_storage/` | INF-04 | 1.5 | 上传/下载/预签名 URL 单测通过，校验和不匹配时报错 |
-| INF-11 | CI 流水线（lint / 类型 / 单测 / 迁移检查） | `.github/workflows/ci.yml` | INF-05 | 1.0 | PR 上四项检查全绿；故意引入错误时 CI 失败 |
+| INF-11 | 质量流水线（lint / 类型 / 单测 / 迁移检查），本地执行，不入库 | `backend` 脚本与本地命令 | INF-05 | 1.0 | 本地四项检查全绿；故意引入错误时检查失败 |
 | INF-12 | OpenAPI 生成与前端类型同步流水线 | `api/openapi.json` 产出任务 | INF-11 | 1.0 | `npm run gen:api` 产物入库且无 diff |
 
 ### 2.2 DB · 领域模型与持久化（20 人日）
@@ -363,8 +363,8 @@ INF-01 → DB-01 → DB-08 → API-05 → SCH-01 → SCH-06 → EXE-01 → EXE-0
 | INF-08 | ✅ 已验证 | `entrypoints/{api,scheduler,worker,reconciler}.py`、`entrypoints/runner.py` |
 | INF-09 | ✅ 已验证 | `infrastructure/messaging/bus.py`（内存实现 + 可选 RabbitMQ） |
 | INF-10 | ✅ 已验证 | `infrastructure/object_storage/client.py`（本地文件 + 可选 S3） |
-| INF-11 | ✅ 已验证 | `.github/workflows/ci.yml`（含集成测试与契约校验） |
-| INF-12 | ✅ 已验证 | `tools/export_openapi.py`、`backend/openapi.json` 入库并由 CI 校验同步 |
+| INF-11 | ✅ 已验证 | 本地质量检查（ruff / mypy / pytest / 迁移往返），流水线不入库 |
+| INF-12 | ✅ 已验证 | `tools/export_openapi.py`、`backend/openapi.json` 入库并由本地契约校验同步 |
 | DB-03 | ✅ 已验证 | `domain/application/entities.py`（软件/版本/模板版本） |
 | DB-04 | ✅ 已验证 | `domain/resource/entities.py`（集群/资源池/资源请求） |
 | DB-01 | ✅ 已验证 | `domain/enums.py`（全部枚举 + 与文档一致性测试） |

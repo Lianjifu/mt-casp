@@ -305,16 +305,30 @@ body {
 .login-brand {
   position: relative;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  display: grid;
+  /* 三行：标识贴顶、文案居中、页脚贴底 */
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch;
   padding: 48px 56px;
   color: #fff;
+  text-align: left;
   isolation: isolate;
   background:
     radial-gradient(1100px 620px at 8% 4%, rgba(96, 165, 250, 0.5), transparent 62%),
     radial-gradient(900px 700px at 92% 96%, rgba(37, 99, 235, 0.55), transparent 60%),
     linear-gradient(155deg, #0a1120 0%, #101f38 48%, #070d18 100%);
+}
+
+/* 文案块：垂直居中，文案本身左对齐 */
+.login-brand__copy {
+  align-self: center;
+  text-align: left;
+}
+
+.login-brand__foot {
+  font-size: 12px;
+  color: rgba(148, 163, 184, 0.55);
+  text-align: left;
 }
 
 /* 细网格——给纯渐变一点结构感，不然大色块发闷 */
@@ -440,6 +454,93 @@ body {
   color: var(--text-secondary);
   font-size: 13px;
   margin-bottom: 28px;
+}
+
+/* ---- 演示账号：一键直登 ---- */
+.login-demo {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.login-demo__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.login-demo__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.login-demo__desc {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.login-demo__account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.login-demo__account:hover:not(:disabled) {
+  border-color: var(--brand-500);
+  background: var(--brand-50);
+  transform: translateY(-1px);
+}
+
+.login-demo__account:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.login-demo__account-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.login-demo__account-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-demo__account-email {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.login-demo__account-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.login-demo__account-action {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-600);
 }
 
 /* ---- 窄屏：品牌区收起，只留表单 ---- */
