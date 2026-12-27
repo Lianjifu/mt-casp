@@ -292,7 +292,14 @@ class SlurmAdapter:
         return tuple(infos)
 
     def _parse_queue(self) -> tuple[int, int]:
-        """队列长度与容量。"""
+        """队列长度与容量。
+
+        **``squeue`` 每个作业一行**——所以队列长度就是行数，
+        队列空时一行都没有。
+
+        ``%C`` 是「已分配核数/空闲核数」，**容量是两者之和**
+        （也就是节点总核数），不是已分配数——已分配数是负载不是容量。
+        """
         result = self._runner.run([self._squeue, "-h", "-o", "%T|%C"])
         if result.returncode != 0:
             return 0, 0
@@ -308,7 +315,8 @@ class SlurmAdapter:
             parts = fields[1].split("/")
             if len(parts) == 2:
                 try:
-                    capacity = max(capacity, int(parts[0]))
+                    # 已分配 + 空闲 = 节点总核数
+                    capacity = max(capacity, int(parts[0]) + int(parts[1]))
                 except ValueError:
                     continue
         return length, capacity

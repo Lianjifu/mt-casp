@@ -141,6 +141,32 @@ def _parse_script_header(script_path: str) -> tuple[str, str]:
     return output, error
 
 
+def _parse_cpus_per_task(script_path: str) -> int:
+    """从批处理脚本的头里取 ``--cpus-per-task``。
+
+    **真实 Slurm 靠它算作业占了几个核**——``squeue`` 的 ``%C``
+    报的已分配核数就是从这儿来的。假 Slurm 也得读，
+    否则队列容量永远按 1 核算，排队压力算不准。
+    """
+    try:
+        text = Path(script_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 1
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("#SBATCH"):
+            continue
+        body = stripped[len("#SBATCH") :].strip()
+        if body.startswith("--cpus-per-task="):
+            try:
+                value = int(body.split("=", 1)[1].strip())
+            except ValueError:
+                continue
+            if value > 0:
+                return value
+    return 1
+
+
 def cmd_sbatch(argv: list[str]) -> int:
     """提交作业：真的把脚本跑起来。
 
@@ -217,6 +243,7 @@ def cmd_sbatch(argv: list[str]) -> int:
             "work_dir": work_dir,
             "stdout_path": out_path,
             "stderr_path": err_path,
+            "cpu_cores": _parse_cpus_per_task(script_path),
             "started_at": time.time(),
             "state": "RUNNING",
         }
@@ -257,15 +284,35 @@ def cmd_squeue(argv: list[str]) -> int:
         print(f"{job_id}|{record.get('state', 'RUNNING')}|{elapsed}|{partition}|fakehost")
         return 0
 
-    # 没有指定作业号：报队列概览。**按调用方给的格式串**——
-    # Executor 用 "%T|%C" 取队列长度与容量。
-    running = 0
-    for path in sorted(jobs_dir().glob("*.json")):
-        if _read_job(path.stem).get("state") == "RUNNING":
-            running += 1
+    # 没有指定作业号：**按作业逐行吐**——真实 ``squeue`` 每个作业一行，
+    # 队列空时一行都没有。假 Slurm 若吐一行汇总，
+    # 调用方按行数算队列长度就会永远算成 1。
     if fmt == "%T|%C":
-        print(f"RUNNING|{running}/{max(running, 64)}")
+        for path in sorted(jobs_dir().glob("*.json")):
+            record = _read_job(path.stem)
+            state = record.get("state")
+            if state not in ("RUNNING", "PENDING", "CONFIGURING"):
+                continue
+            # ``%C`` 是「已分配核数/空闲核数」
+            allocated = _allocated_cores(record)
+            print(f"{state}|{allocated}/{max(FAKE_NODE_CORES - allocated, 0)}")
     return 0
+
+
+#: 假集群的节点核数。``%C`` 的分母。
+FAKE_NODE_CORES = 64
+
+
+def _allocated_cores(record: dict[str, Any]) -> int:
+    """作业占用的核数。
+
+    **读不到就按 1 核算**——宁可报小也不报大：
+    报大了会低估队列压力，把作业派到满载的集群。
+    """
+    cores = record.get("cpu_cores")
+    if isinstance(cores, int) and cores > 0:
+        return cores
+    return 1
 
 
 def cmd_sinfo(argv: list[str]) -> int:

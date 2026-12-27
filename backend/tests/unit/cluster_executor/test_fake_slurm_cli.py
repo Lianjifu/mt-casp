@@ -177,12 +177,36 @@ def test_sinfo_honours_the_output_format(capsys: pytest.CaptureFixture[str]) -> 
     assert fields[1].isdigit()
 
 
-def test_squeue_reports_the_queue_overview(capsys: pytest.CaptureFixture[str]) -> None:
-    """不带 ``-j`` 时按 ``%T|%C`` 报队列长度与容量。"""
+def test_squeue_reports_nothing_when_the_queue_is_empty(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """队列空时**一行都不吐**——真实 ``squeue`` 就是这样。
+
+    假 Slurm 若吐一行汇总，调用方按行数算队列长度就会永远算成 1。
+    """
     assert fake_slurm_cli.cmd_squeue(["-h", "-o", "%T|%C"]) == 0
-    fields = capsys.readouterr().out.strip().split("|")
-    assert fields[0] == "RUNNING"
-    assert "/" in fields[1]
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_squeue_reports_one_row_per_job(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """每个作业一行——``%C`` 是「已分配核数/空闲核数」。"""
+    script = _write_script_with_logs(
+        tmp_path, tmp_path / "logs", body="sleep 5"
+    )
+    _submit(script, tmp_path, capsys)
+    capsys.readouterr()
+
+    assert fake_slurm_cli.cmd_squeue(["-h", "-o", "%T|%C"]) == 0
+    lines = [line for line in capsys.readouterr().out.strip().splitlines() if line]
+    assert len(lines) == 1
+    state, cores = lines[0].split("|")
+    assert state == "RUNNING"
+    allocated, idle = cores.split("/")
+    # 容量是两者之和（节点总核数），不是已分配数
+    assert int(allocated) >= 1
+    assert int(allocated) + int(idle) == fake_slurm_cli.FAKE_NODE_CORES
 
 
 def test_stdout_goes_to_the_sbatch_output_path(
