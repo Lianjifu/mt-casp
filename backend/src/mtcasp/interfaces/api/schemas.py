@@ -69,6 +69,24 @@ class ClusterSummaryResponse(BaseModel):
     status: str
     last_heartbeat_at: str | None = None
     pools: list[ClusterPoolSummary] = Field(default_factory=list)
+    #: Executor 上报的资源快照——队列压力与可用软件。
+    #: **没有快照时是 None**，不是零值：零表示"队列空的"，
+    #: None 表示"还没上报过"，两者含义不同。
+    snapshot: ClusterSnapshotSummary | None = None
+
+
+class ClusterSnapshotSummary(BaseModel):
+    """集群资源快照摘要。
+
+    **队列容量为 0 表示容量未知**——集群没报容量时，
+    排队压力按中性（0.5）算，而不是"没有压力"。
+    """
+
+    captured_at: str
+    queue_length: int = 0
+    queue_capacity: int = 0
+    software_available: list[str] = Field(default_factory=list)
+    partitions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TenantSummary(BaseModel):

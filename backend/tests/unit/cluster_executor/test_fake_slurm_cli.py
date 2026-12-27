@@ -165,6 +165,26 @@ def test_sbatch_without_script_fails() -> None:
     assert fake_slurm_cli.cmd_sbatch(["--parsable"]) == 1
 
 
+def test_sinfo_honours_the_output_format(capsys: pytest.CaptureFixture[str]) -> None:
+    """``sinfo -o`` 的格式串要认——位置对不上就全解析错了。
+
+    Executor 用 ``%P|%c|%D|%t`` 取分区名、已分配核数、节点数与状态。
+    假 Slurm 若照抄表头格式，调用方会把表头当成分区数据。
+    """
+    assert fake_slurm_cli.cmd_sinfo(["-h", "-o", "%P|%c|%D|%t"]) == 0
+    fields = capsys.readouterr().out.strip().split("|")
+    assert fields[0] == "cpu"
+    assert fields[1].isdigit()
+
+
+def test_squeue_reports_the_queue_overview(capsys: pytest.CaptureFixture[str]) -> None:
+    """不带 ``-j`` 时按 ``%T|%C`` 报队列长度与容量。"""
+    assert fake_slurm_cli.cmd_squeue(["-h", "-o", "%T|%C"]) == 0
+    fields = capsys.readouterr().out.strip().split("|")
+    assert fields[0] == "RUNNING"
+    assert "/" in fields[1]
+
+
 def test_stdout_goes_to_the_sbatch_output_path(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

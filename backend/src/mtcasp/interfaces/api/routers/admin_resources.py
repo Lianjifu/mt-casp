@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from mtcasp.domain.errors import DuplicateError
 from mtcasp.domain.resource.usage import PriceBook, PriceBookStatus, PriceItem
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.catalog_repositories import ClusterRepository, ResourcePoolRepository
+from mtcasp.infrastructure.db.dispatch_repositories import ClusterSnapshotRepository
 from mtcasp.infrastructure.db.usage_repositories import PriceBookRepository
 from mtcasp.infrastructure.security.executor_token import (
     generate_executor_token,
@@ -26,6 +27,7 @@ from mtcasp.interfaces.api.deps import DbSession, TenantCtx, require_capability
 from mtcasp.interfaces.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from mtcasp.interfaces.api.schemas import (
     ClusterPoolSummary,
+    ClusterSnapshotSummary,
     ClusterSummaryResponse,
     PriceBookCreate,
     PriceBookResponse,
@@ -95,8 +97,20 @@ def list_clusters(
     session: DbSession,
     ctx: Annotated[TenantCtx, Depends(require_capability(Capability.CLUSTER_MANAGE))],
 ) -> list[ClusterSummaryResponse]:
-    """集群列表（含状态与最后心跳）。"""
+    """集群列表（含状态、心跳与资源快照）。"""
     clusters = ClusterRepository(session).list_all()
+    pools_by_cluster: dict[uuid.UUID, list[ClusterPoolSummary]] = {}
+    pool_repo = ResourcePoolRepository(session)
+    for pool in pool_repo.list_all():
+        pools_by_cluster.setdefault(pool.cluster_id, []).append(
+            ClusterPoolSummary(
+                id=str(pool.id),
+                slug=pool.slug,
+                partition=pool.partition,
+                pool_type=pool.pool_type.value,
+            )
+        )
+    snapshots = ClusterSnapshotRepository(session)
     return [
         ClusterSummaryResponse(
             id=str(cluster.id),
@@ -106,18 +120,26 @@ def list_clusters(
             last_heartbeat_at=cluster.last_heartbeat_at.isoformat()
             if cluster.last_heartbeat_at
             else None,
-            pools=[
-                ClusterPoolSummary(
-                    id=str(pool.id),
-                    slug=pool.slug,
-                    partition=pool.partition,
-                    pool_type=pool.pool_type.value,
-                )
-                for pool in ResourcePoolRepository(session).list_by_cluster(cluster.id)
-            ],
+            pools=pools_by_cluster.get(cluster.id, []),
+            snapshot=_to_snapshot_summary(snapshots.latest(cluster.id)),
         )
         for cluster in clusters
     ]
+
+
+def _to_snapshot_summary(snapshot: Any) -> ClusterSnapshotSummary | None:
+    """快照摘要。**没上报过就是 None**——不是零值队列。"""
+    if snapshot is None:
+        return None
+    payload = snapshot.payload or {}
+    partitions = payload.get("partitions")
+    return ClusterSnapshotSummary(
+        captured_at=snapshot.captured_at.isoformat(),
+        queue_length=snapshot.queue_length,
+        queue_capacity=snapshot.queue_capacity,
+        software_available=list(snapshot.software_available),
+        partitions=list(partitions) if isinstance(partitions, list) else [],
+    )
 
 
 @router.post("/clusters/{cluster_id}/executor-token")
@@ -139,6 +161,22 @@ def issue_executor_token(
     hashed = hash_executor_token(token, secret=get_settings().api_config.jwt_secret)
     repositories.set_executor_token(cluster_id, hashed)
     return {"cluster_id": str(cluster_id), "executor_token": token}
+
+
+@router.get("/resource-pools", response_model=list[ResourcePoolResponse])
+def list_admin_resource_pools(
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.CLUSTER_MANAGE))],
+) -> list[ResourcePoolResponse]:
+    """列出所有集群下的资源池。
+
+    **管理视角不看租户白名单**——白名单是"谁能用这个池"，
+    不是"这个池存不存在"。
+    """
+    return [
+        ResourcePoolResponse.from_domain(pool)
+        for pool in ResourcePoolRepository(session).list_all()
+    ]
 
 
 @router.post(

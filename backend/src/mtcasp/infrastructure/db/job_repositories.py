@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -83,6 +83,7 @@ class JobRepository:
         project_ids: list[uuid.UUID] | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
+        keyword: str | None = None,
     ) -> list[Job]:
         stmt: Select[Any] = select(JobModel).where(JobModel.tenant_id == tenant_id)
         if project_id is not None:
@@ -94,6 +95,17 @@ class JobRepository:
             stmt = stmt.where(JobModel.project_id.in_(project_ids))
         if status:
             stmt = stmt.where(JobModel.status.in_([item.value for item in status]))
+        if keyword:
+            # 任务名模糊匹配，或直接贴任务 ID 精确查——
+            # 用户拿到一个任务 ID 时最想要的就是"按 ID 找回来"
+            text = keyword.strip()
+            exact_id = _parse_uuid(text)
+            if exact_id is not None:
+                # **是「或」不是「且」**——贴 ID 过来时任务名里并不含这串 UUID
+                condition = or_(JobModel.name.ilike(f"%{text}%"), JobModel.id == exact_id)
+            else:
+                condition = JobModel.name.ilike(f"%{text}%")
+            stmt = stmt.where(condition)
         if after is not None:
             created_at, job_id = after
             stmt = stmt.where(
@@ -673,6 +685,17 @@ def _resolve_scope_id(
     if scope_type == "TENANT":
         return tenant_id
     raise ValueError(f"作用域 {scope_type} 必须提供 scope_id")
+
+
+def _parse_uuid(text: str) -> uuid.UUID | None:
+    """把文本解析成 UUID。
+
+    **解析不了就返回 None**——用户随手打的关键词不该变成查不到结果的精确匹配。
+    """
+    try:
+        return uuid.UUID(text.strip())
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
 def _to_job(model: JobModel) -> Job:

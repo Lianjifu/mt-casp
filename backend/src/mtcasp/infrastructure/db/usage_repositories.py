@@ -149,6 +149,7 @@ class UsageRecordRepository:
         window: UsageWindow | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
+        job_id: uuid.UUID | None = None,
     ) -> list[UsageRecord]:
         """按 (recorded_at, id) 游标翻页。
 
@@ -157,6 +158,9 @@ class UsageRecordRepository:
         stmt: Select[Any] = select(UsageRecordModel).where(UsageRecordModel.tenant_id == tenant_id)
         if project_id is not None:
             stmt = stmt.where(UsageRecordModel.project_id == project_id)
+        if job_id is not None:
+            # 任务详情的"这次尝试烧了多少机时"——按任务查
+            stmt = stmt.where(UsageRecordModel.job_id == job_id)
         if status is not None:
             stmt = stmt.where(UsageRecordModel.status == status)
         stmt = apply_usage_window(stmt, window)

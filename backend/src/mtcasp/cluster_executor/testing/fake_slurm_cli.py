@@ -226,23 +226,72 @@ def cmd_sbatch(argv: list[str]) -> int:
 
 
 def cmd_squeue(argv: list[str]) -> int:
-    """查询排队中的作业。查不到就是空的——Executor 会转去问 ``sacct``。"""
+    """查询排队中的作业。查不到就是空的——Executor 会转去问 ``sacct``。
+
+    **要认 ``-o`` 格式串**——真实 Slurm 按格式串吐字段，
+    假 Slurm 也得认，否则调用方按固定位置解析会解析出表头。
+    """
     job_id = ""
+    fmt = ""
     index = 0
     while index < len(argv):
-        if argv[index] == "-j" and index + 1 < len(argv):
+        arg = argv[index]
+        if arg == "-j" and index + 1 < len(argv):
             job_id = argv[index + 1]
             index += 2
             continue
+        if arg.startswith("--format="):
+            fmt = arg.split("=", 1)[1]
+        elif arg in ("--format", "-o") and index + 1 < len(argv):
+            fmt = argv[index + 1]
+            index += 2
+            continue
         index += 1
-    if not job_id:
+
+    if job_id:
+        record = _read_job(job_id)
+        if not record or record.get("state") != "RUNNING":
+            return 0
+        elapsed = int(time.time() - record.get("started_at", time.time()))
+        partition = record.get("partition", "cpu")
+        print(f"{job_id}|{record.get('state', 'RUNNING')}|{elapsed}|{partition}|fakehost")
         return 0
-    record = _read_job(job_id)
-    if not record or record.get("state") != "RUNNING":
+
+    # 没有指定作业号：报队列概览。**按调用方给的格式串**——
+    # Executor 用 "%T|%C" 取队列长度与容量。
+    running = 0
+    for path in sorted(jobs_dir().glob("*.json")):
+        if _read_job(path.stem).get("state") == "RUNNING":
+            running += 1
+    if fmt == "%T|%C":
+        print(f"RUNNING|{running}/{max(running, 64)}")
+    return 0
+
+
+def cmd_sinfo(argv: list[str]) -> int:
+    """分区信息。
+
+    **要认 ``-o`` 格式串**——Executor 用 ``%P|%c|%D|%t`` 取
+    分区名、已分配核数、节点数与状态。位置对不上就全解析错了。
+    """
+    fmt = ""
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg.startswith("--format="):
+            fmt = arg.split("=", 1)[1]
+        elif arg in ("--format", "-o") and index + 1 < len(argv):
+            fmt = argv[index + 1]
+            index += 2
+            continue
+        index += 1
+
+    if fmt == "%P|%c|%D|%t":
+        # 分区名 | 已分配核数 | 节点数 | 状态
+        print("cpu|0|1|mix")
         return 0
-    elapsed = int(time.time() - record.get("started_at", time.time()))
-    partition = record.get("partition", "cpu")
-    print(f"{job_id}|{record.get('state', 'RUNNING')}|{elapsed}|{partition}|fakehost")
+    print("PartitionName|State|NodeList|AllocCPUS")
+    print("cpu|allocated|fakehost|64")
     return 0
 
 
@@ -304,13 +353,6 @@ def cmd_scancel(argv: list[str]) -> int:
                 os.kill(pid, 15)
         if record:
             _write_job({**record, "state": "CANCELLED", "exit_code": 0})
-    return 0
-
-
-def cmd_sinfo(argv: list[str]) -> int:
-    """分区信息。"""
-    print("PartitionName|State|NodeList|AllocCPUS")
-    print("cpu|allocated|fakehost|64")
     return 0
 
 

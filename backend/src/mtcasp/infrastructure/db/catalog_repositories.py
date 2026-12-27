@@ -360,6 +360,23 @@ class ResourcePoolRepository:
         models = self._session.execute(stmt).scalars().all()
         return [_to_resource_pool(model) for model in models]
 
+    def list_all(self) -> list[ResourcePool]:
+        """列出所有资源池。
+
+        **不按租户白名单过滤**——管理后台要看全量，
+        租户侧的过滤在 :meth:`list_for_tenant`。
+        """
+        models = (
+            self._session.execute(
+                select(ResourcePoolModel).order_by(
+                    ResourcePoolModel.cluster_id, ResourcePoolModel.slug
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [_to_resource_pool(model) for model in models]
+
     def get(self, pool_id: uuid.UUID) -> ResourcePool | None:
         model = self._session.get(ResourcePoolModel, pool_id)
         return _to_resource_pool(model) if model else None

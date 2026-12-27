@@ -2572,7 +2572,7 @@
           "jobs"
         ],
         "summary": "List Jobs",
-        "description": "任务列表（游标分页，租户与项目作用域都强制）。\n\n**不设租户级能力门槛**——按可见项目过滤，\n看不到任何项目的人拿到的是空列表。",
+        "description": "任务列表（游标分页，租户与项目作用域都强制）。\n\n**不设租户级能力门槛**——按可见项目过滤，\n看不到任何项目的人拿到的是空列表。\n\n``q`` 按任务名模糊匹配，也接受完整任务 ID 精确查。",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {
@@ -2642,6 +2642,22 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -3293,7 +3309,7 @@
           "usage"
         ],
         "summary": "List Usage Records",
-        "description": "用量明细。",
+        "description": "用量明细。\n\n``job_id`` 按任务过滤——任务详情页要看\"这次烧了多少机时\"。",
         "operationId": "list_usage_records_api_v1_usage_records_get",
         "parameters": [
           {
@@ -3311,6 +3327,23 @@
                 }
               ],
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
             }
           },
           {
@@ -4847,7 +4880,7 @@
           "admin"
         ],
         "summary": "List Clusters",
-        "description": "集群列表（含状态与最后心跳）。",
+        "description": "集群列表（含状态、心跳与资源快照）。",
         "operationId": "list_clusters_api_v1_admin_clusters_get",
         "parameters": [
           {
@@ -4972,6 +5005,76 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Issue Executor Token Api V1 Admin Clusters  Cluster Id  Executor Token Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/resource-pools": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Admin Resource Pools",
+        "description": "列出所有集群下的资源池。\n\n**管理视角不看租户白名单**——白名单是\"谁能用这个池\"，\n不是\"这个池存不存在\"。",
+        "operationId": "list_admin_resource_pools_api_v1_admin_resource_pools_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ResourcePoolResponse"
+                  },
+                  "title": "Response List Admin Resource Pools Api V1 Admin Resource Pools Get"
                 }
               }
             }
@@ -7994,6 +8097,45 @@
         "title": "ClusterPoolSummary",
         "description": "集群下的资源池摘要。"
       },
+      "ClusterSnapshotSummary": {
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "title": "Captured At"
+          },
+          "queue_length": {
+            "type": "integer",
+            "title": "Queue Length",
+            "default": 0
+          },
+          "queue_capacity": {
+            "type": "integer",
+            "title": "Queue Capacity",
+            "default": 0
+          },
+          "software_available": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Software Available"
+          },
+          "partitions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Partitions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "captured_at"
+        ],
+        "title": "ClusterSnapshotSummary",
+        "description": "集群资源快照摘要。\n\n**队列容量为 0 表示容量未知**——集群没报容量时，\n排队压力按中性（0.5）算，而不是\"没有压力\"。"
+      },
       "ClusterSummaryResponse": {
         "properties": {
           "id": {
@@ -8029,6 +8171,16 @@
             },
             "type": "array",
             "title": "Pools"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClusterSnapshotSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

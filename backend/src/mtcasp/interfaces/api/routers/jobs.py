@@ -129,11 +129,14 @@ def list_jobs(
     job_status: list[JobStatus] | None = Query(default=None, alias="status"),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, ge=1),
+    keyword: str | None = Query(default=None, alias="q"),
 ) -> Page[JobResponse]:
     """任务列表（游标分页，租户与项目作用域都强制）。
 
     **不设租户级能力门槛**——按可见项目过滤，
     看不到任何项目的人拿到的是空列表。
+
+    ``q`` 按任务名模糊匹配，也接受完整任务 ID 精确查。
     """
     size = normalize_limit(limit)
     after = None
@@ -147,6 +150,7 @@ def list_jobs(
         status=job_status,
         after=after,
         limit=size + 1,
+        keyword=keyword,
     )
     page = paginate(jobs, size, lambda job: job)
     return Page[JobResponse](

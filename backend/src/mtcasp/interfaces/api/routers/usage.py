@@ -128,12 +128,16 @@ def list_usage_records(
     session: DbSession,
     ctx: Annotated[TenantCtx, Depends(require_capability(Capability.USAGE_READ))],
     project_id: uuid.UUID | None = Query(default=None),
+    job_id: uuid.UUID | None = Query(default=None),
     from_time: datetime | None = Query(default=None, alias="from"),
     to_time: datetime | None = Query(default=None, alias="to"),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, ge=1),
 ) -> Page[UsageRecordResponse]:
-    """用量明细。"""
+    """用量明细。
+
+    ``job_id`` 按任务过滤——任务详情页要看"这次烧了多少机时"。
+    """
     size = normalize_limit(limit)
     after = None
     if cursor:
@@ -142,6 +146,7 @@ def list_usage_records(
     records = UsageRecordRepository(session).list_page(
         tenant_id=ctx.tenant_id,
         project_id=project_id,
+        job_id=job_id,
         window=_window(from_time, to_time),
         after=after,
         limit=size + 1,
