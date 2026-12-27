@@ -41,7 +41,13 @@ class CommandRunner:
     def __init__(self, timeout_seconds: int = 60) -> None:
         self._timeout = timeout_seconds
 
-    def run(self, argv: list[str]) -> CommandResult:
+    def run(self, argv: list[str], cwd: str | None = None) -> CommandResult:
+        """跑一条命令。
+
+        ``cwd`` 指定工作目录——**提交作业时必须给**，
+        真实 Slurm 是在提交目录里跑批处理脚本，求解器写相对路径的产物
+        才会落到该尝试的目录里。
+        """
         try:
             completed = subprocess.run(  # noqa: S603 - 列表参数不经 shell
                 argv,
@@ -49,6 +55,7 @@ class CommandRunner:
                 text=True,
                 timeout=self._timeout,
                 check=False,
+                cwd=cwd,
             )
         except FileNotFoundError as exc:
             raise SchedulerError(f"命令不存在: {argv[0]}") from exc
@@ -98,7 +105,18 @@ class SlurmAdapter:
         except OSError as exc:
             raise SchedulerError(f"脚本写入失败: {script_path}") from exc
 
-        result = self._runner.run([self._sbatch, "--parsable", script_path])
+        # **在提交目录里提交**——真实 Slurm 也在提交目录里跑批处理脚本。
+        # 求解器把产物写进同级的 output/，Executor 从那里收集。
+        #
+        # 作业名带幂等键——回执丢了要靠 ``sacct --name`` 反查，
+        # 名字不带 token 就反查不到，只能重提（会重复烧机时）。
+        argv = [self._sbatch, "--parsable"]
+        if request.job_name:
+            argv += ["--job-name", request.job_name]
+        if request.partition:
+            argv += ["--partition", request.partition]
+        argv.append(script_path)
+        result = self._runner.run(argv, cwd=request.workspace_path or None)
         if result.returncode != 0:
             raise SchedulerError(f"提交失败: {result.stderr.strip() or result.stdout.strip()}")
 

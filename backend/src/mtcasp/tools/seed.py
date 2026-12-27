@@ -31,6 +31,10 @@ from mtcasp.infrastructure.db.repositories import (
 )
 from mtcasp.infrastructure.security.password import hash_password
 
+#: 演示求解器的默认路径。**模板的 ``entry_arguments`` 写的就是它**——
+#: 路径变了要重新 seed（会发布新版本的模板，不会原地改旧的）。
+DEFAULT_SOLVER_PATH = "/tmp/mtcasp-dev/solver/demo-solver.sh"
+
 
 def seed(
     *,
@@ -44,6 +48,7 @@ def seed(
     project_slug: str | None,
     project_name: str | None,
     example_software: bool = True,
+    solver_path: str = DEFAULT_SOLVER_PATH,
     session: Session | None = None,
 ) -> None:
     """创建租户、用户、成员与可选项目。
@@ -65,6 +70,7 @@ def seed(
             project_slug=project_slug,
             project_name=project_name,
             example_software=example_software,
+            solver_path=solver_path,
         )
         session.commit()
         return
@@ -82,6 +88,7 @@ def seed(
             project_slug=project_slug,
             project_name=project_name,
             example_software=example_software,
+            solver_path=solver_path,
         )
 
 
@@ -98,6 +105,7 @@ def _seed(
     project_slug: str | None,
     project_name: str | None,
     example_software: bool,
+    solver_path: str,
 ) -> None:
     """在一个会话里造出演示数据。"""
     tenants = TenantRepository(session)
@@ -136,7 +144,7 @@ def _seed(
             )
 
     if example_software:
-        _seed_example_software(session, tenant_id=tenant.id)
+        _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
 
     print(
         f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
@@ -144,7 +152,7 @@ def _seed(
     )
 
 
-def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
+def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_path: str) -> None:
     """建一个示例软件与模板（幂等）。
 
     **不塞进迁移**——迁移只管结构，演示数据由显式命令生成，
@@ -194,7 +202,10 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
         )
 
     templates = TemplateRepository(session)
-    if templates.find_by_name(application_version_id=version.id, name="示例计算") is None:
+    existing = templates.find_by_name(application_version_id=version.id, name="示例计算")
+    # **模板发布后不可原地改**——历史任务引用的模板必须保持原样。
+    # 求解器路径变了就发一个新版本，而不是偷偷改旧的。
+    if existing is None or list(existing.spec.get("entry_arguments") or []) != [solver_path]:
         templates.publish(
             application_version_id=version.id,
             name="示例计算",
@@ -208,7 +219,7 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID) -> None:
                 "defaults": {"steps": 100},
                 # 可执行入口——**没有它 Executor 渲染不出 sbatch 脚本**，
                 # 任务会停在 PREPARING 然后 SUBMIT 失败
-                "entry_arguments": ["/opt/demo/run.sh"],
+                "entry_arguments": [solver_path],
             },
             resource_policy={"cpu_cores": {"min": 1, "max": 16}},
             tenant_id=tenant_id,
@@ -236,6 +247,11 @@ def main() -> None:
         action="store_true",
         help="不创建示例软件与模板",
     )
+    parser.add_argument(
+        "--solver-path",
+        default=DEFAULT_SOLVER_PATH,
+        help="演示求解器的路径，写进模板的 entry_arguments",
+    )
     args = parser.parse_args()
 
     seed(
@@ -249,6 +265,7 @@ def main() -> None:
         project_slug=args.project,
         project_name=args.project_name,
         example_software=not args.no_example_software,
+        solver_path=args.solver_path,
     )
     sys.exit(0)
 

@@ -68,7 +68,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B011"]
 "migrations/**" = ["E501"]
-"src/mtcasp/tools/**" = ["T201"]   # CLI 工具需要向终端输出结果
+"src/mtcasp/tools/**" = ["T201", "S108"]   # CLI 工具要输出结果，默认路径在临时目录
+"src/mtcasp/cluster_executor/testing/**" = ["T201", "S108"]  # 假集群命令要打印输出、状态放临时目录
 "scripts/**" = ["T201"]           # 校验脚本的输出就是给人看的
 
 [tool.ruff.lint.isort]

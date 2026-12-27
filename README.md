@@ -195,6 +195,15 @@ alembic upgrade head
 python -m mtcasp.entrypoints.api
 ```
 
+**要看到任务真正跑完**（不只是停在 `QUEUED`），用假 Slurm 起全链路——
+平台四个进程 + 前端 + Executor，一条命令：
+
+```bash
+./deploy/dev/local-stack.sh up
+```
+
+详见 [deploy/dev/README.md](deploy/dev/README.md)。
+
 ---
 
 ## 功能模块
