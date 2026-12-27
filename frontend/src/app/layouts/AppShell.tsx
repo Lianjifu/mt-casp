@@ -105,7 +105,9 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
       )
       .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]?.key ?? ''
 
-  /** 切租户后清空查询缓存——避免上一个租户的数据串台。 */
+  /**
+   * 切租户后清空查询缓存——避免上一个租户的数据串台。
+   */
   function handleTenantChange(tenantId: string) {
     setCurrentTenant(tenantId)
     queryClient.clear()
@@ -148,6 +150,7 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
   return (
     <Layout style={{ minHeight: '100vh', background: 'var(--surface-canvas)' }}>
       <Sider
+        className="app-sider"
         collapsible
         collapsed={collapsed}
         trigger={null}
@@ -158,9 +161,6 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
           position: 'sticky',
           top: 0,
           height: '100vh',
-          // 侧栏改成纵向 flex——菜单区自己滚，底部的主题切换固定在左下角。
-          display: 'flex',
-          flexDirection: 'column',
           overflow: 'hidden',
         }}
       >
@@ -264,16 +264,17 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
         </div>
 
         {/*
-         * 主题切换固定在侧栏左下角。
+         * 侧栏底部：主题切换 + 账号菜单。
          *
-         * **不占顶栏**——顶栏右边是租户与账号这类高频操作，
-         * 主题切换是低频偏好设置，压在左下角不跟它们抢位置。
+         * **账号那一块贴着底边**——它是全局入口，
+         * 放在最下面反而更像"脚"，而不是一条普通菜单项。
          */}
         <div
           style={{
             flexShrink: 0,
+            marginTop: 'auto',
             borderTop: '1px solid var(--border-subtle)',
-            padding: collapsed ? '8px 0' : '8px 12px',
+            padding: collapsed ? '8px 0' : '8px 12px 10px',
           }}
         >
           <Button
@@ -286,6 +287,46 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
           >
             {collapsed ? null : (isDark ? '切换到亮色' : '切换到暗色')}
           </Button>
+
+          <div
+            style={{
+              marginTop: 6,
+              paddingTop: 6,
+              borderTop: '1px solid var(--border-subtle)',
+            }}
+          >
+            <Dropdown menu={accountMenu} placement="topRight">
+              <div
+                role="button"
+                aria-label="账号菜单"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '4px 8px',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  justifyContent: collapsed ? 'center' : 'flex-start',
+                  overflow: 'hidden',
+                }}
+              >
+                <Avatar size={28} icon={<UserOutlined />} style={{ flexShrink: 0 }} />
+                {collapsed ? null : (
+                  <span
+                    style={{
+                      fontSize: 13,
+                      color: 'var(--text-secondary)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {user?.display_name ?? user?.email}
+                  </span>
+                )}
+              </div>
+            </Dropdown>
+          </div>
         </div>
       </Sider>
       <Layout style={{ background: 'var(--surface-canvas)' }}>
@@ -322,6 +363,7 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
             {tenants.length > 0 ? (
               <Select
                 value={currentTenantId ?? undefined}
+                aria-label="切换租户"
                 style={{ minWidth: 190 }}
                 onChange={handleTenantChange}
                 options={tenants.map((tenant) => ({
@@ -330,12 +372,6 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
                 }))}
               />
             ) : null}
-            <Dropdown menu={accountMenu} placement="bottomRight">
-              <Space style={{ cursor: 'pointer' }} size={8}>
-                <Avatar size={30} icon={<UserOutlined />} />
-                <span>{user?.display_name ?? user?.email}</span>
-              </Space>
-            </Dropdown>
           </Space>
         </Header>
         <Content style={{ padding: '24px', background: 'var(--surface-canvas)' }}>

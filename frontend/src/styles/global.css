@@ -98,6 +98,20 @@ body {
   width: 100%;
 }
 
+/*
+ * 侧栏内部布局。
+ *
+ * **AntD 的 ``Sider`` 会把子元素包进一层 ``.ant-layout-sider-children``**——
+ * 直接给 ``Sider`` 加 flex 没用，那层壳才是真正的子元素容器。
+ * 这层壳改成纵向 flex：菜单区自己滚，底部的账号区靠 ``margin-top: auto``
+ * 压到侧栏最底边。
+ */
+.app-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 /* ---- 卡片：靠边框拉开层级，阴影极淡 ---- */
 .app-card {
   border: 1px solid var(--border-subtle) !important;
