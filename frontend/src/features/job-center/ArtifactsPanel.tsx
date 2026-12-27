@@ -130,7 +130,7 @@ export function ArtifactsPanel({ jobId }: { jobId: string }) {
             key: 'files',
             label: `结果文件（${others.length}）`,
             children: (
-              <Card>
+              <Card className="app-card">
                 <Table
                   size="small"
                   rowKey="id"
@@ -147,7 +147,7 @@ export function ArtifactsPanel({ jobId }: { jobId: string }) {
             key: 'logs',
             label: `日志（${logs.length}）`,
             children: (
-              <Card>
+              <Card className="app-card">
                 <Table
                   size="small"
                   rowKey="id"

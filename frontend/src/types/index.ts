@@ -30,17 +30,26 @@ export const CAPABILITIES = [
 
 export type Capability = (typeof CAPABILITIES)[number]
 
-/** 租户角色。 */
-export const TENANT_ROLES = ['TENANT_ADMIN', 'TENANT_RESEARCHER', 'TENANT_VIEWER'] as const
+/**
+ * 租户角色。
+ *
+ * **与后端 `TenantRole` 一一对应**——后端认的是 `RESEARCHER` / `AUDITOR`，
+ * 前端自造 `TENANT_RESEARCHER` 会让加成员、授权这类操作全部失败。
+ */
+export const TENANT_ROLES = ['TENANT_ADMIN', 'RESEARCHER', 'AUDITOR'] as const
 export type TenantRole = (typeof TENANT_ROLES)[number]
 
-/** 项目角色。 */
-export const PROJECT_ROLES = ['PROJECT_ADMIN', 'PROJECT_RESEARCHER', 'PROJECT_VIEWER'] as const
+/** 项目角色。与后端 `ProjectRole` 一一对应。 */
+export const PROJECT_ROLES = ['PROJECT_ADMIN', 'RESEARCHER', 'VIEWER'] as const
 export type ProjectRole = (typeof PROJECT_ROLES)[number]
 
-/** 课题组角色。 */
+/** 课题组角色。与后端 `GroupRole` 一一对应。 */
 export const GROUP_ROLES = ['LEADER', 'MEMBER'] as const
 export type GroupRole = (typeof GROUP_ROLES)[number]
+
+/** 跨组共享的权限级别。与后端 `SharedPermission` 一一对应。 */
+export const SHARED_PERMISSIONS = ['VIEW', 'WRITE'] as const
+export type SharedPermission = (typeof SHARED_PERMISSIONS)[number]
 
 /** 任务状态（与后端 `JobStatus` 一致）。 */
 export const JOB_STATUSES = [

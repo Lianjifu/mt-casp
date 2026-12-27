@@ -7,29 +7,33 @@ interface PageHeaderProps {
   title: ReactNode
   description?: ReactNode
   extra?: ReactNode
+  /** 标题下方的分隔线——有操作区时更清楚 */
+  divider?: boolean
 }
 
-export function PageHeader({ title, description, extra }: PageHeaderProps) {
+export function PageHeader({ title, description, extra, divider }: PageHeaderProps) {
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'space-between',
-        marginBottom: 16,
+        gap: 16,
+        marginBottom: divider ? 16 : 20,
+        flexWrap: 'wrap',
       }}
     >
-      <div>
-        <Typography.Title level={4} style={{ margin: 0 }}>
+      <div style={{ minWidth: 0 }}>
+        <Typography.Title level={4} className="page-title">
           {title}
         </Typography.Title>
         {description ? (
-          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+          <div className="page-subtitle" style={{ marginTop: 4 }}>
             {description}
-          </Typography.Text>
+          </div>
         ) : null}
       </div>
-      {extra ? <div>{extra}</div> : null}
+      {extra ? <div style={{ flexShrink: 0 }}>{extra}</div> : null}
     </div>
   )
 }

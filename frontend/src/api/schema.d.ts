@@ -651,6 +651,8 @@ export interface paths {
          *
          *     **不设租户级能力门槛**——按可见项目过滤，
          *     看不到任何项目的人拿到的是空列表。
+         *
+         *     ``q`` 按任务名模糊匹配，也接受完整任务 ID 精确查。
          */
         get: operations["list_jobs_api_v1_jobs_get"];
         put?: never;
@@ -831,6 +833,8 @@ export interface paths {
         /**
          * List Usage Records
          * @description 用量明细。
+         *
+         *     ``job_id`` 按任务过滤——任务详情页要看"这次烧了多少机时"。
          */
         get: operations["list_usage_records_api_v1_usage_records_get"];
         put?: never;
@@ -1142,7 +1146,7 @@ export interface paths {
         };
         /**
          * List Clusters
-         * @description 集群列表（含状态与最后心跳）。
+         * @description 集群列表（含状态、心跳与资源快照）。
          */
         get: operations["list_clusters_api_v1_admin_clusters_get"];
         put?: never;
@@ -1174,6 +1178,29 @@ export interface paths {
          *     重新签发会让旧令牌立即失效。
          */
         post: operations["issue_executor_token_api_v1_admin_clusters__cluster_id__executor_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/resource-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Admin Resource Pools
+         * @description 列出所有集群下的资源池。
+         *
+         *     **管理视角不看租户白名单**——白名单是"谁能用这个池"，
+         *     不是"这个池存不存在"。
+         */
+        get: operations["list_admin_resource_pools_api_v1_admin_resource_pools_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2174,6 +2201,33 @@ export interface components {
             pool_type: string;
         };
         /**
+         * ClusterSnapshotSummary
+         * @description 集群资源快照摘要。
+         *
+         *     **队列容量为 0 表示容量未知**——集群没报容量时，
+         *     排队压力按中性（0.5）算，而不是"没有压力"。
+         */
+        ClusterSnapshotSummary: {
+            /** Captured At */
+            captured_at: string;
+            /**
+             * Queue Length
+             * @default 0
+             */
+            queue_length: number;
+            /**
+             * Queue Capacity
+             * @default 0
+             */
+            queue_capacity: number;
+            /** Software Available */
+            software_available?: string[];
+            /** Partitions */
+            partitions?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
          * ClusterSummaryResponse
          * @description 集群摘要（管理后台用）。
          *
@@ -2192,6 +2246,7 @@ export interface components {
             last_heartbeat_at?: string | null;
             /** Pools */
             pools?: components["schemas"]["ClusterPoolSummary"][];
+            snapshot?: components["schemas"]["ClusterSnapshotSummary"] | null;
         };
         /**
          * CostEstimateResponse
@@ -5095,6 +5150,7 @@ export interface operations {
                 status?: components["schemas"]["JobStatus"][] | null;
                 cursor?: string | null;
                 limit?: number | null;
+                q?: string | null;
             };
             header?: {
                 "X-Tenant-Id"?: string | null;
@@ -5404,6 +5460,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string | null;
+                job_id?: string | null;
                 from?: string | null;
                 to?: string | null;
                 cursor?: string | null;
@@ -6056,6 +6113,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_admin_resource_pools_api_v1_admin_resource_pools_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourcePoolResponse"][];
                 };
             };
             /** @description Validation Error */

@@ -1,22 +1,27 @@
 /**
- * 任务中心。
+ * 作业管理。
  *
- * **筛选只做后端支持的两种**：项目与状态。软件、集群、名称筛选后端接口不支持，
- * 不在这里做"看起来能用其实不生效"的筛选器。
+ * **筛选与搜索都交给后端**——前端翻页翻不到第 51 条任务，
+ * 名字搜索也一样，后端有才做。
+ *
+ * **列表用游标分页**——后端给的是不透明游标，不是页码，
+ * 所以这里是"加载更多"而不是翻页器。
  */
 
-import { ReloadOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Select, Space, Table, Tag } from 'antd'
+import { Button, Card, Col, Input, Row, Select, Space, Table, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { type JobResponse, queryKeys } from '@/api/common'
-import { useJobs } from '@/api/jobs'
 import { useProjects } from '@/api/projects'
+import { useCursorPage } from '@/api/useCursorPage'
 import { EmptyState } from '@/components/common/EmptyState'
-import { PageHeader } from '@/components/common/PageHeader'
+import { LoadMore } from '@/components/common/LoadMore'
+import { Page } from '@/components/common/Page'
+import { StatCard } from '@/components/common/StatCard'
 import { StatusTag } from '@/components/common/StatusTag'
 import { JOB_STATUSES, type JobStatus } from '@/types'
 
@@ -44,9 +49,23 @@ export function JobListPage() {
   const queryClient = useQueryClient()
   const [projectId, setProjectId] = useState<string | undefined>()
   const [statuses, setStatuses] = useState<JobStatus[]>([])
+  const [keyword, setKeyword] = useState('')
+  // **搜索要按下回车或点按钮才生效**——每敲一个字就发一次请求没有意义
+  const [search, setSearch] = useState('')
 
   const projects = useProjects()
-  const jobs = useJobs({ project_id: projectId, status: statuses.length > 0 ? statuses : undefined })
+
+  const query = useMemo(
+    () => ({
+      project_id: projectId,
+      status: statuses.length > 0 ? statuses : undefined,
+      q: search || undefined,
+    }),
+    [projectId, statuses, search],
+  )
+
+  const page = useCursorPage<JobResponse>('/api/v1/jobs', { query, limit: 50 })
+  const items = page.items
 
   const projectName = useMemo(() => {
     const map = new Map<string, string>()
@@ -56,9 +75,17 @@ export function JobListPage() {
     return map
   }, [projects.data])
 
+  const stats = useMemo(() => {
+    const running = items.filter((job) => job.status === 'RUNNING').length
+    const queued = items.filter((job) => job.status === 'QUEUED').length
+    const succeeded = items.filter((job) => job.status === 'SUCCEEDED').length
+    const failed = items.filter((job) => job.status === 'FAILED').length
+    return { running, queued, succeeded, failed }
+  }, [items])
+
   const columns: ColumnsType<JobResponse> = [
     {
-      title: '任务名',
+      title: '作业名',
       dataIndex: 'name',
       key: 'name',
       render: (value: string | null, record) => (
@@ -76,29 +103,30 @@ export function JobListPage() {
       title: '项目',
       dataIndex: 'project_id',
       key: 'project_id',
+      width: 140,
       render: (value: string) => projectName.get(value) ?? '—',
     },
     {
       title: '优先级',
       dataIndex: 'priority',
       key: 'priority',
-      width: 90,
+      width: 80,
       align: 'right',
       render: (value: number) => <span className="tabular">{value}</span>,
     },
     {
-      title: '排队时长',
+      title: '排队',
       key: 'queued',
-      width: 110,
+      width: 100,
       align: 'right',
       render: (_, record) => (
         <span className="tabular">{formatDuration(record.queued_at, record.started_at)}</span>
       ),
     },
     {
-      title: '运行时长',
+      title: '运行',
       key: 'running',
-      width: 110,
+      width: 100,
       align: 'right',
       render: (_, record) => (
         <span className="tabular">{formatDuration(record.started_at, record.finished_at)}</span>
@@ -111,97 +139,138 @@ export function JobListPage() {
       width: 170,
       render: (value: string) => formatTime(value),
     },
+    {
+      title: 'ID',
+      dataIndex: 'id',
+      key: 'id',
+      width: 110,
+      render: (value: string) => (
+        <Typography.Text copyable={{ text: value }} style={{ fontSize: 11 }}>
+          {value.slice(0, 8)}
+        </Typography.Text>
+      ),
+    },
   ]
 
-  const hasFilter = Boolean(projectId) || statuses.length > 0
+  const hasFilter = Boolean(projectId) || statuses.length > 0 || Boolean(search)
+
+  function clearFilters() {
+    setProjectId(undefined)
+    setStatuses([])
+    setKeyword('')
+    setSearch('')
+  }
 
   return (
-    <Card>
-      <PageHeader
-        title="任务中心"
-        description="按项目与状态筛选；活跃任务会自动刷新。"
-        extra={
-          <Space>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.jobs() })}
-            >
-              刷新
-            </Button>
-            <Button type="primary" onClick={() => navigate('/jobs/new')}>
-              新建任务
-            </Button>
-          </Space>
-        }
-      />
-      <Space wrap style={{ marginBottom: 16 }}>
-        <Select
-          allowClear
-          placeholder="全部项目"
-          style={{ minWidth: 200 }}
-          value={projectId}
-          onChange={setProjectId}
-          options={(projects.data?.items ?? []).map((project) => ({
-            value: project.id,
-            label: project.name,
-          }))}
-        />
-        <Select
-          allowClear
-          mode="multiple"
-          placeholder="全部状态"
-          style={{ minWidth: 260 }}
-          value={statuses}
-          onChange={(value: JobStatus[]) => setStatuses(value)}
-          maxTagCount={3}
-          options={JOB_STATUSES.map((status) => ({ value: status, label: status }))}
-        />
-        {hasFilter ? (
+    <Page
+      title="作业管理"
+      description="按项目、状态与名称筛选；运行中的作业会自动刷新。"
+      actions={
+        <Space>
           <Button
-            type="link"
-            onClick={() => {
-              setProjectId(undefined)
-              setStatuses([])
-            }}
+            icon={<ReloadOutlined />}
+            onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.jobs() })}
           >
-            清除筛选
+            刷新
           </Button>
-        ) : null}
-      </Space>
+          <Button type="primary" onClick={() => navigate('/jobs/new')}>
+            新建作业
+          </Button>
+        </Space>
+      }
+      filters={
+        <>
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder="作业名或作业 ID"
+            allowClear
+            style={{ width: 220 }}
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            onPressEnter={() => setSearch(keyword.trim())}
+          />
+          <Button size="small" onClick={() => setSearch(keyword.trim())}>
+            搜索
+          </Button>
+          <Select
+            allowClear
+            placeholder="全部项目"
+            style={{ minWidth: 180 }}
+            value={projectId}
+            onChange={setProjectId}
+            options={(projects.data?.items ?? []).map((project) => ({
+              value: project.id,
+              label: project.name,
+            }))}
+          />
+          <Select
+            allowClear
+            mode="multiple"
+            placeholder="全部状态"
+            style={{ minWidth: 240 }}
+            value={statuses}
+            onChange={(value: JobStatus[]) => setStatuses(value)}
+            maxTagCount={2}
+            options={JOB_STATUSES.map((status) => ({ value: status, label: status }))}
+          />
+          {hasFilter ? (
+            <Button type="link" onClick={clearFilters}>
+              清除筛选
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+        <Col span={6}>
+          <StatCard title="已加载" value={items.length} suffix="个" />
+        </Col>
+        <Col span={6}>
+          <StatCard title="运行中" value={stats.running} suffix="个" />
+        </Col>
+        <Col span={6}>
+          <StatCard title="排队中" value={stats.queued} suffix="个" />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="成功 / 失败"
+            value={`${stats.succeeded} / ${stats.failed}`}
+            hint="本页统计"
+          />
+        </Col>
+      </Row>
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={jobs.isLoading}
-        columns={columns}
-        dataSource={jobs.data?.items ?? []}
-        locale={{
-          emptyText: (
-            <EmptyState
-              filtered={hasFilter}
-              onClearFilters={() => {
-                setProjectId(undefined)
-                setStatuses([])
-              }}
-            />
-          ),
-        }}
-        pagination={false}
-      />
-      {jobs.data?.next_cursor ? (
-        <div style={{ textAlign: 'center', marginTop: 16 }}>
-          <Tag color="blue">还有更多结果</Tag>
-        </div>
-      ) : null}
-      {jobs.error ? (
-        <div style={{ marginTop: 12, color: '#999' }}>
-          列表加载失败：
-          {jobs.error instanceof Error ? jobs.error.message : '未知错误'}
-          <Button type="link" size="small" onClick={() => void jobs.refetch()}>
-            重试
-          </Button>
-        </div>
-      ) : null}
-    </Card>
+      <Card size="small" className="app-card">
+        <Table
+          rowKey="id"
+          size="middle"
+          loading={page.loading}
+          columns={columns}
+          dataSource={items}
+          locale={{
+            emptyText: <EmptyState filtered={hasFilter} onClearFilters={clearFilters} />,
+          }}
+          pagination={false}
+          onRow={(record) => ({
+            onDoubleClick: () => navigate(`/jobs/${record.id}`),
+            style: { cursor: 'default' },
+          })}
+        />
+        <LoadMore
+          hasMore={page.hasMore}
+          loading={page.loadingMore}
+          count={items.length}
+          onLoadMore={page.loadMore}
+        />
+        {page.error ? (
+          <Typography.Text type="danger" style={{ fontSize: 12 }}>
+            加载失败：{page.error.message}
+            <Button type="link" size="small" onClick={page.reset}>
+              重试
+            </Button>
+          </Typography.Text>
+        ) : null}
+      </Card>
+    </Page>
   )
 }

@@ -101,7 +101,7 @@ export function AttemptsPanel({ job }: { job: JobResponse }) {
   ]
 
   return (
-    <Card>
+    <Card className="app-card">
       <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
         后端暂未提供尝试列表接口，这里按产物与解析结果里记录的尝试标识聚合；
         失败类别在任务概览的失败信息里查看（{failureCategoryLabel('UNKNOWN')}类别以平台记录为准）。

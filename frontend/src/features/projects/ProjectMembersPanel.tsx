@@ -7,13 +7,12 @@ import { useState } from 'react'
 import type { Schemas } from '@/api/client'
 import { useAddProjectMember, useProjectMembers, useRemoveProjectMember } from '@/api/projects'
 import { useAuthStore } from '@/store/auth'
-
-const PROJECT_ROLES = ['PROJECT_ADMIN', 'PROJECT_RESEARCHER', 'PROJECT_VIEWER'] as const
+import { PROJECT_ROLES } from '@/types'
 
 const ROLE_LABEL: Record<string, string> = {
   PROJECT_ADMIN: '项目管理员',
-  PROJECT_RESEARCHER: '研究者',
-  PROJECT_VIEWER: '只读',
+  RESEARCHER: '研究者',
+  VIEWER: '只读',
 }
 
 export function ProjectMembersPanel({ projectId }: { projectId: string }) {
@@ -23,7 +22,7 @@ export function ProjectMembersPanel({ projectId }: { projectId: string }) {
   const removeMember = useRemoveProjectMember(projectId)
   const capabilities = useAuthStore((state) => state.capabilities)
   const [userId, setUserId] = useState<string | undefined>()
-  const [role, setRole] = useState<string>('PROJECT_RESEARCHER')
+  const [role, setRole] = useState<string>('RESEARCHER')
 
   const canManage = capabilities.includes('project.manage_members')
 

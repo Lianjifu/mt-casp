@@ -5,11 +5,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp, ConfigProvider, Spin, theme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { fetchCurrentUser } from '@/api/auth'
 import { ApiError, getAccessToken, setUnauthorizedHandler } from '@/api/client'
-import { BRAND_COLOR } from '@/constants/theme'
+import { DARK_TOKENS, LIGHT_TOKENS } from '@/constants/theme'
 import { useAuthStore } from '@/store/auth'
 import { useUiStore } from '@/store/ui'
 
@@ -51,7 +51,32 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     })
   }, [logout])
 
-  const dark = themeMode === 'dark'
+  // **``system`` 模式要实时跟系统**——用户在系统设置里切换，
+  // 页面应当立刻跟上，而不是刷新一次才生效。
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) {
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
+
+  const dark = themeMode === 'system' ? systemDark : themeMode === 'dark'
+  const tokens = dark ? DARK_TOKENS : LIGHT_TOKENS
+
+  // **CSS 变量靠 ``data-theme`` 切换**——``tokens.css`` 里的变量
+  // 与 AntD 的 token 是同一套值，两边必须同时切。
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }, [dark])
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -59,7 +84,40 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         locale={zhCN}
         theme={{
           algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
-          token: { colorPrimary: BRAND_COLOR, borderRadius: 6 },
+          token: tokens,
+          components: {
+            Layout: {
+              // 内容区底色交给 CSS 变量，AntD 这层透明即可
+              bodyBg: 'transparent',
+              headerBg: 'transparent',
+              siderBg: 'transparent',
+            },
+            Card: {
+              paddingLG: 20,
+            },
+            Table: {
+              headerBg: 'var(--surface-sunken)',
+              headerColor: 'var(--text-secondary)',
+              borderColor: 'var(--border-subtle)',
+              rowHoverBg: 'var(--surface-hover)',
+              cellPaddingBlock: 12,
+            },
+            Menu: {
+              itemBorderRadius: 8,
+              itemMarginInline: 8,
+              itemHeight: 38,
+            },
+            Button: {
+              fontWeight: 500,
+              primaryShadow: 'none',
+            },
+            Descriptions: {
+              labelBg: 'var(--surface-sunken)',
+            },
+            Statistic: {
+              titleFontSize: 12,
+            },
+          },
         }}
       >
         <AntdApp>

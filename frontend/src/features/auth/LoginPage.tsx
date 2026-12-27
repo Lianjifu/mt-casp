@@ -5,7 +5,7 @@
  */
 
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Form, Input, Typography } from 'antd'
+import { Alert, Button, Form, Input, Typography } from 'antd'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -54,40 +54,87 @@ export function LoginPage() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: '#f0f2f5',
+        background: 'var(--surface-canvas)',
+        padding: 24,
       }}
     >
-      <Card style={{ width: 380 }} title="登录 mt-casp">
-        <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-          多租户算力与作业调度运营平台
+      <div style={{ width: '100%', maxWidth: 400 }}>
+        <div style={{ textAlign: 'center', marginBottom: 28 }}>
+          <div
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              background: 'linear-gradient(135deg, var(--brand-500), var(--brand-600))',
+              display: 'grid',
+              placeItems: 'center',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: 20,
+              margin: '0 auto 12px',
+            }}
+          >
+            M
+          </div>
+          <Typography.Title level={4} className="page-title">
+            登录 mt-casp
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+            多租户算力与作业调度运营平台
+          </Typography.Text>
+        </div>
+
+        <div
+          className="app-card"
+          style={{
+            background: 'var(--surface-raised)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 24,
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          {error ? (
+            <Alert type="error" message={error} showIcon style={{ marginBottom: 16 }} />
+          ) : null}
+          <Form<LoginForm> form={form} layout="vertical" onFinish={handleSubmit}>
+            <Form.Item
+              name="email"
+              label="邮箱"
+              rules={[{ required: true, message: '请输入邮箱' }]}
+            >
+              <Input
+                prefix={<UserOutlined />}
+                placeholder="you@example.com"
+                autoComplete="username"
+                size="large"
+              />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label="密码"
+              rules={[{ required: true, message: '请输入密码' }]}
+            >
+              <Input.Password
+                prefix={<LockOutlined />}
+                placeholder="密码"
+                autoComplete="current-password"
+                size="large"
+              />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" block loading={loading} size="large">
+              登录
+            </Button>
+          </Form>
+        </div>
+
+        <Typography.Paragraph
+          type="secondary"
+          style={{ fontSize: 12, textAlign: 'center', marginTop: 20 }}
+        >
+          多租户隔离 · 项目级授权 · 全链路审计
         </Typography.Paragraph>
-        {error ? (
-          <Alert type="error" message={error} showIcon style={{ marginBottom: 16 }} />
-        ) : null}
-        <Form<LoginForm> form={form} layout="vertical" onFinish={handleSubmit}>
-          <Form.Item
-            name="email"
-            label="邮箱"
-            rules={[{ required: true, message: '请输入邮箱' }]}
-          >
-            <Input prefix={<UserOutlined />} placeholder="you@example.com" autoComplete="username" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="密码"
-            rules={[{ required: true, message: '请输入密码' }]}
-          >
-            <Input.Password
-              prefix={<LockOutlined />}
-              placeholder="密码"
-              autoComplete="current-password"
-            />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" block loading={loading}>
-            登录
-          </Button>
-        </Form>
-      </Card>
+      </div>
     </div>
   )
 }

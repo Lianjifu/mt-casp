@@ -21,7 +21,7 @@ import { useQuotas } from '@/api/quotas'
 import { useSubmitJob } from '@/api/jobs'
 import { useProjects } from '@/api/projects'
 import { parseTemplateSpec } from '@/api/templateSpec'
-import { PageHeader } from '@/components/common/PageHeader'
+import { Page } from '@/components/common/Page'
 import { type ResourceSpec } from '@/components/forms/ResourceSlider'
 import { useJobDraftStore } from '@/store/jobDraft'
 import { StepConfirm, type ConfirmSummary } from './steps/StepConfirm'
@@ -152,10 +152,10 @@ export function JobCreatePage() {
 
   return (
     <>
-      <PageHeader
+      <Page
         title="新建任务"
         description="五步走完即提交；草稿自动保存，刷新不丢。"
-        extra={
+        actions={
           <Button
             onClick={() => {
               resetDraft()
@@ -166,8 +166,8 @@ export function JobCreatePage() {
             清空草稿
           </Button>
         }
-      />
-      <Card>
+      >
+      <Card className="app-card">
         <Steps
           current={step}
           onChange={(next) => setStep(next)}
@@ -226,6 +226,7 @@ export function JobCreatePage() {
           </Typography.Paragraph>
         ) : null}
       </Card>
+      </Page>
     </>
   )
 }

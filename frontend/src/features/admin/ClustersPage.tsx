@@ -1,22 +1,36 @@
 /**
- * 集群与资源池。
+ * 集群管理。
  *
- * **集群令牌只展示一次**——后端返回后前端不再持有，
- * 这里直接提示用户复制。
+ * **这一页是"调度与执行"的门面**——集群接进来之后，
+ * 还能不能接任务，全看这里的心跳、队列压力与可用软件。
+ *
+ * **快照是 Executor 上报的**，没上报过就明说"暂无快照"，
+ * 不能拿零值假装队列是空的。
  */
 
-import { KeyOutlined, PlusOutlined } from '@ant-design/icons'
-import { App, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Space, Table, Tag, Typography } from 'antd'
+import { KeyOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { App, Button, Card, Col, Descriptions, Form, Input, InputNumber, Modal, Row, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import type { Schemas } from '@/api/client'
-import { createCluster, createPool, resetExecutorToken, useClusters, usePools } from '@/api/admin'
-import { PageHeader } from '@/components/common/PageHeader'
+import { createCluster, createPool, resetExecutorToken, useAdminResourcePools, useClusters } from '@/api/admin'
+import { EmptyState } from '@/components/common/EmptyState'
+import { Page } from '@/components/common/Page'
+import { StatCard } from '@/components/common/StatCard'
+
+/** 队列压力 → 百分比。容量未知时不能算比例。 */
+function queuePercent(length: number, capacity: number): number | null {
+  if (capacity <= 0) {
+    return null
+  }
+  return Math.min(100, Math.round((length / capacity) * 100))
+}
 
 export function ClustersPage() {
   const { message } = App.useApp()
   const clusters = useClusters()
+  const pools = useAdminResourcePools()
   const [clusterOpen, setClusterOpen] = useState(false)
   const [poolOpen, setPoolOpen] = useState(false)
   const [targetCluster, setTargetCluster] = useState<string>('')
@@ -24,7 +38,22 @@ export function ClustersPage() {
   const [clusterForm] = Form.useForm()
   const [poolForm] = Form.useForm()
 
-  const pools = usePools(targetCluster || undefined)
+  const items = useMemo(() => clusters.data ?? [], [clusters.data])
+
+  const totals = useMemo(() => {
+    const healthy = items.filter((cluster) => cluster.status === 'HEALTHY').length
+    const queueLength = items.reduce(
+      (sum, cluster) => sum + (cluster.snapshot?.queue_length ?? 0),
+      0,
+    )
+    const software = new Set<string>()
+    for (const cluster of items) {
+      for (const name of cluster.snapshot?.software_available ?? []) {
+        software.add(name)
+      }
+    }
+    return { healthy, queueLength, software: software.size }
+  }, [items])
 
   const poolColumns: ColumnsType<Schemas['ResourcePoolResponse']> = [
     { title: '名称', dataIndex: 'name', key: 'name' },
@@ -90,66 +119,175 @@ export function ClustersPage() {
   }
 
   return (
-    <>
-      <PageHeader
-        title="集群与资源池"
-        description="集群接入控制面，资源池定义分区与容量。"
-        extra={
+    <Page
+      title="集群管理"
+      description="集群接入控制面；心跳、队列压力与可用软件决定还能不能接任务。"
+      actions={
+        <Space>
+          <Button icon={<ReloadOutlined />} onClick={() => void clusters.refetch()}>
+            刷新
+          </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setClusterOpen(true)}>
             新建集群
           </Button>
-        }
-      />
+        </Space>
+      }
+    >
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        {(clusters.data ?? []).map((cluster) => (
-          <Col key={cluster.id} xs={24} lg={12}>
-            <Card
-              size="small"
-              title={
-                <Space>
-                  {cluster.name}
-                  <Tag color={cluster.status === 'HEALTHY' ? 'green' : 'default'}>
-                    {cluster.status}
-                  </Tag>
-                </Space>
-              }
-              extra={
-                <Space>
-                  <Button size="small" onClick={() => setTargetCluster(cluster.id)}>
-                    查看资源池
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={<KeyOutlined />}
-                    onClick={() => void handleResetToken(cluster.id)}
-                  >
-                    重置令牌
-                  </Button>
-                </Space>
-              }
-            >
-              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 4 }}>
-                标识 {cluster.slug} · 最后心跳{' '}
-                {cluster.last_heartbeat_at
-                  ? new Date(cluster.last_heartbeat_at).toLocaleString('zh-CN')
-                  : '—'}
-              </Typography.Paragraph>
-              <Space wrap>
-                {(cluster.pools ?? []).map((pool) => (
-                  <Tag key={pool.id}>
-                    {pool.slug} · {pool.partition} · {pool.pool_type}
-                  </Tag>
-                ))}
-              </Space>
-            </Card>
-          </Col>
-        ))}
+        <Col span={6}>
+          <StatCard title="集群" value={items.length} suffix="个" />
+        </Col>
+        <Col span={6}>
+          <StatCard
+            title="健康"
+            value={totals.healthy}
+            suffix="个"
+            hint={items.length - totals.healthy > 0 ? '其余不健康' : '全部正常'}
+          />
+        </Col>
+        <Col span={6}>
+          <StatCard title="队列中作业" value={totals.queueLength} suffix="个" hint="来自最新快照" />
+        </Col>
+        <Col span={6}>
+          <StatCard title="可用软件" value={totals.software} suffix="种" hint="集群上报的模块" />
+        </Col>
       </Row>
+
+      {items.length === 0 ? (
+        <Card>
+          <EmptyState description="还没有集群——先把集群接进来" />
+        </Card>
+      ) : (
+        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          {items.map((cluster) => {
+            const snapshot = cluster.snapshot
+            const percent = snapshot ? queuePercent(snapshot.queue_length, snapshot.queue_capacity) : null
+            return (
+              <Card
+                key={cluster.id}
+                size="small"
+                className="app-card"
+                title={
+                  <Space>
+                    <Typography.Text strong>{cluster.name}</Typography.Text>
+                    <Tag color={cluster.status === 'HEALTHY' ? 'green' : 'default'}>
+                      {cluster.status}
+                    </Tag>
+                  </Space>
+                }
+                extra={
+                  <Space>
+                    <Button size="small" onClick={() => setTargetCluster(cluster.id)}>
+                      资源池
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<KeyOutlined />}
+                      onClick={() => void handleResetToken(cluster.id)}
+                    >
+                      重置令牌
+                    </Button>
+                  </Space>
+                }
+              >
+                <Row gutter={[16, 16]}>
+                  <Col xs={24} lg={10}>
+                    <Descriptions size="small" column={1} title="接入信息">
+                      <Descriptions.Item label="标识">{cluster.slug}</Descriptions.Item>
+                      <Descriptions.Item label="最后心跳">
+                        {cluster.last_heartbeat_at
+                          ? new Date(cluster.last_heartbeat_at).toLocaleString('zh-CN')
+                          : '—'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="资源池">
+                        <Space size={4} wrap>
+                          {(cluster.pools ?? []).map((pool) => (
+                            <Tag key={pool.id}>
+                              {pool.slug} · {pool.partition}
+                            </Tag>
+                          ))}
+                          {(cluster.pools ?? []).length === 0 ? '未配置' : null}
+                        </Space>
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Col>
+                  <Col xs={24} lg={8}>
+                    <Descriptions size="small" column={1} title="运行快照">
+                      <Descriptions.Item label="上报时间">
+                        {snapshot ? new Date(snapshot.captured_at).toLocaleString('zh-CN') : '暂无快照'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="队列">
+                        {snapshot ? (
+                          <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                            <span className="tabular">
+                              {snapshot.queue_length}
+                              {snapshot.queue_capacity > 0 ? ` / ${snapshot.queue_capacity}` : ''} 个
+                            </span>
+                            {percent !== null ? (
+                              <ProgressBar percent={percent} />
+                            ) : (
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                容量未知——排队压力按中性处理
+                              </Typography.Text>
+                            )}
+                          </Space>
+                        ) : (
+                          <Typography.Text type="secondary">Executor 还没上报过</Typography.Text>
+                        )}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="可用软件">
+                        <Space size={4} wrap>
+                          {(snapshot?.software_available ?? []).map((name) => (
+                            <Tag key={name} color="blue">
+                              {name}
+                            </Tag>
+                          ))}
+                          {snapshot && (snapshot.software_available ?? []).length === 0 ? (
+                            <Typography.Text type="secondary">无</Typography.Text>
+                          ) : null}
+                          {!snapshot ? (
+                            <Typography.Text type="secondary">未知</Typography.Text>
+                          ) : null}
+                        </Space>
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Col>
+                  <Col xs={24} lg={6}>
+                    <Descriptions size="small" column={1} title="分区">
+                      {(snapshot?.partitions ?? []).length === 0 ? (
+                        <Typography.Text type="secondary">
+                          {snapshot ? '无分区信息' : '暂无快照'}
+                        </Typography.Text>
+                      ) : (
+                        (snapshot?.partitions ?? []).map((partition, index) => (
+                          <Descriptions.Item
+                            key={index}
+                            label={String(partition.partition ?? '—')}
+                          >
+                            <Tooltip title={JSON.stringify(partition)}>
+                              <span>
+                                分配 {Number(partition.allocated_nodes ?? 0)} /{' '}
+                                {Number(partition.total_nodes ?? 0)} 节点 ·{' '}
+                                {String(partition.state ?? '—')}
+                              </span>
+                            </Tooltip>
+                          </Descriptions.Item>
+                        ))
+                      )}
+                    </Descriptions>
+                  </Col>
+                </Row>
+              </Card>
+            )
+          })}
+        </Space>
+      )}
 
       {targetCluster ? (
         <Card
           size="small"
           title="资源池"
+          className="app-card"
           extra={
             <Space>
               <Button size="small" onClick={() => setPoolOpen(true)}>
@@ -166,7 +304,7 @@ export function ClustersPage() {
             rowKey="id"
             loading={pools.isLoading}
             columns={poolColumns}
-            dataSource={pools.data ?? []}
+            dataSource={(pools.data ?? []).filter((pool) => pool.cluster_id === targetCluster)}
             pagination={false}
           />
         </Card>
@@ -236,10 +374,36 @@ export function ClustersPage() {
           令牌只展示这一次，平台只存它的哈希。把它填到集群侧 Executor 的
           <code> MTCASP_EXECUTOR_TOKEN </code>配置里。
         </Typography.Paragraph>
-        <pre style={{ padding: 12, background: '#f5f5f5', borderRadius: 4, wordBreak: 'break-all' }}>
+        <pre style={{ padding: 12, background: 'var(--surface-sunken)', borderRadius: 8, wordBreak: 'break-all' }}>
           {token}
         </pre>
       </Modal>
-    </>
+    </Page>
+  )
+}
+
+/** 队列压力条。 */
+function ProgressBar({ percent }: { percent: number }) {
+  const color = percent >= 90 ? 'var(--danger)' : percent >= 70 ? 'var(--warning)' : 'var(--brand-500)'
+  return (
+    <div
+      style={{
+        height: 6,
+        borderRadius: 999,
+        background: 'var(--surface-active)',
+        overflow: 'hidden',
+        marginTop: 4,
+      }}
+    >
+      <div
+        style={{
+          width: `${percent}%`,
+          height: '100%',
+          background: color,
+          borderRadius: 999,
+          transition: 'width 200ms var(--ease-out)',
+        }}
+      />
+    </div>
   )
 }

@@ -51,6 +51,11 @@ export function fetchPools(clusterId: string) {
   return api.get<Schemas['ResourcePoolResponse'][]>(`/api/v1/admin/clusters/${clusterId}/pools`)
 }
 
+/** 所有集群下的资源池——管理视角，不按租户白名单过滤。 */
+export function fetchAdminResourcePools() {
+  return api.get<Schemas['ResourcePoolResponse'][]>('/api/v1/admin/resource-pools')
+}
+
 export function createPool(clusterId: string, payload: ResourcePoolCreate) {
   return api.post<Schemas['ResourcePoolResponse']>(
     `/api/v1/admin/clusters/${clusterId}/pools`,
@@ -126,6 +131,14 @@ export function usePools(clusterId: string | undefined) {
   })
 }
 
+export function useAdminResourcePools() {
+  return useQuery({
+    queryKey: queryKeys.adminResourcePools(),
+    queryFn: fetchAdminResourcePools,
+    staleTime: 30_000,
+  })
+}
+
 export function useAdminQuota(tenantId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.adminQuotas(tenantId ?? ''),
@@ -167,6 +180,18 @@ export function useCreateTenant() {
     mutationFn: (payload: TenantCreate) => createTenant(payload),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.adminTenants() })
+    },
+  })
+}
+
+export function useCreatePool() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { clusterId: string; payload: ResourcePoolCreate }) =>
+      createPool(input.clusterId, input.payload),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.adminResourcePools() })
+      void client.invalidateQueries({ queryKey: queryKeys.adminClusters() })
     },
   })
 }

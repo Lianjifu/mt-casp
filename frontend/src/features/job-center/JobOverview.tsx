@@ -80,7 +80,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Card title="参数快照" size="small">
+      <Card title="参数快照" size="small" className="app-card">
         {Object.keys(parameters).length === 0 ? (
           <Typography.Text type="secondary">该任务没有参数</Typography.Text>
         ) : (
@@ -94,7 +94,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
         )}
       </Card>
 
-      <Card title="输入文件" size="small">
+      <Card title="输入文件" size="small" className="app-card">
         {inputs.length === 0 ? (
           <Typography.Text type="secondary">该任务没有输入文件</Typography.Text>
         ) : (
@@ -121,7 +121,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
         )}
       </Card>
 
-      <Card title="资源规格与时间" size="small">
+      <Card title="资源规格与时间" size="small" className="app-card">
         <Descriptions size="small" column={4} bordered>
           <Descriptions.Item label="CPU 核数">
             {asText(resourceRequest['cpu_cores'])}
@@ -142,7 +142,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
         </Descriptions>
       </Card>
 
-      <Card title="结果摘要" size="small">
+      <Card title="结果摘要" size="small" className="app-card">
         {results.isLoading ? (
           <Typography.Text type="secondary">解析中…</Typography.Text>
         ) : !results.data || results.data.length === 0 ? (
@@ -184,7 +184,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
       </Card>
 
       {job.error_message ? (
-        <Card size="small" title="失败信息">
+        <Card size="small" title="失败信息" className="app-card">
           <Typography.Text type="danger">{job.error_message}</Typography.Text>
           {job.error_code ? (
             <div>

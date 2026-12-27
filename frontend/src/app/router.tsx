@@ -19,6 +19,7 @@ import { ClustersPage } from '@/features/admin/ClustersPage'
 import { PlatformSettingsPage } from '@/features/admin/PlatformSettingsPage'
 import { PriceBooksPage } from '@/features/admin/PriceBooksPage'
 import { QuotasPage } from '@/features/admin/QuotasPage'
+import { ResourcePoolsPage } from '@/features/admin/ResourcePoolsPage'
 import { TemplatesPage } from '@/features/admin/TemplatesPage'
 import { TenantDetailPage } from '@/features/admin/TenantDetailPage'
 import { TenantsPage } from '@/features/admin/TenantsPage'
@@ -33,9 +34,13 @@ import { GroupsPage } from '@/features/groups/GroupsPage'
 import { JobCreatePage } from '@/features/job-create/JobCreatePage'
 import { JobDetailPage } from '@/features/job-center/JobDetailPage'
 import { JobListPage } from '@/features/job-center/JobListPage'
+import { PermissionsPage } from '@/features/permissions/PermissionsPage'
 import { ProjectDetailPage } from '@/features/projects/ProjectDetailPage'
 import { ProjectListPage } from '@/features/projects/ProjectListPage'
 import { UsagePage } from '@/features/usage/UsagePage'
+import { WorkflowCreatePage } from '@/features/workflows/WorkflowCreatePage'
+import { WorkflowDetailPage } from '@/features/workflows/WorkflowDetailPage'
+import { WorkflowListPage } from '@/features/workflows/WorkflowListPage'
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -73,6 +78,23 @@ export const router = createBrowserRouter([
       },
       { path: 'jobs/:jobId', element: <JobDetailPage /> },
       {
+        path: 'workflows',
+        element: (
+          <RequireCapability capability="job.submit">
+            <WorkflowListPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'workflows/new',
+        element: (
+          <RequireCapability capability="job.submit">
+            <WorkflowCreatePage />
+          </RequireCapability>
+        ),
+      },
+      { path: 'workflows/:workflowId', element: <WorkflowDetailPage /> },
+      {
         path: 'batches/new',
         element: (
           <RequireCapability capability="batch.create">
@@ -106,6 +128,14 @@ export const router = createBrowserRouter([
           </RequireCapability>
         ),
       },
+      {
+        path: 'permissions',
+        element: (
+          <RequireCapability capability="group.manage">
+            <PermissionsPage />
+          </RequireCapability>
+        ),
+      },
     ],
   },
   {
@@ -122,6 +152,7 @@ export const router = createBrowserRouter([
       { path: 'tenants', element: <TenantsPage /> },
       { path: 'tenants/:tenantId', element: <TenantDetailPage /> },
       { path: 'clusters', element: <ClustersPage /> },
+      { path: 'resource-pools', element: <ResourcePoolsPage /> },
       { path: 'quotas', element: <QuotasPage /> },
       { path: 'price-books', element: <PriceBooksPage /> },
       { path: 'templates', element: <TemplatesPage /> },

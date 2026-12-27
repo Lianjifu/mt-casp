@@ -1,0 +1,140 @@
+/**
+ * 设计令牌。
+ *
+ * **一套令牌管两套主题**——明暗只换值，不换结构。
+ * 页面与自定义组件一律用这里的变量，不写死颜色。
+ *
+ * 取值口径：
+ * - 中性色偏冷（Slate 家族），让主色成为唯一有彩色的东西；
+ * - 层级靠「边框 + 极淡阴影」拉开，不用重阴影；
+ * - 圆角 8px 为基准，卡片 12px。
+ */
+
+:root {
+  /* ---- 间距：8px 网格 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* ---- 圆角 ---- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  /* ---- 字号 ---- */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 30px;
+
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+
+  /* ---- 层级 ---- */
+  --z-sticky: 10;
+  --z-drawer: 1000;
+}
+
+/* ---- 亮色 ---- */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* 主色——科研蓝，比旧的 #1668dc 更深一点，正文上对比度更好 */
+  --brand-500: #2563eb;
+  --brand-600: #1d4ed8;
+  --brand-100: #dbeafe;
+  --brand-50: #eff6ff;
+
+  /* 表面 */
+  --surface-canvas: #f7f8fa;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f1f3f7;
+  --surface-overlay: #ffffff;
+  --surface-hover: #f4f6f9;
+  --surface-active: #eaeef4;
+
+  /* 描边 */
+  --border-subtle: #e8eaee;
+  --border-default: #dfe3e9;
+  --border-strong: #c8ced8;
+
+  /* 文字 */
+  --text-primary: #16181d;
+  --text-secondary: #5c6472;
+  --text-tertiary: #8a93a3;
+  --text-inverse: #ffffff;
+
+  /* 语义色 */
+  --success: #16a34a;
+  --success-bg: #ecfdf3;
+  --warning: #d97706;
+  --warning-bg: #fffbeb;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --info: #2563eb;
+  --info-bg: #eff6ff;
+  --neutral-bg: #f1f3f7;
+
+  /* 阴影——极淡，靠边框拉开层级 */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 4px 8px -2px rgba(16, 24, 40, 0.06), 0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12px 24px -6px rgba(16, 24, 40, 0.1), 0 4px 8px -4px rgba(16, 24, 40, 0.04);
+  --shadow-focus: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+/* ---- 暗色 ---- */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --brand-500: #60a5fa;
+  --brand-600: #3b82f6;
+  --brand-100: #1e3a5f;
+  --brand-50: #172a44;
+
+  --surface-canvas: #0c0e13;
+  --surface-raised: #14171e;
+  --surface-sunken: #101319;
+  --surface-overlay: #171b23;
+  --surface-hover: #1c212a;
+  --surface-active: #232935;
+
+  --border-subtle: #1e232c;
+  --border-default: #2a303b;
+  --border-strong: #3a4250;
+
+  --text-primary: #e8eaee;
+  --text-secondary: #9aa3b2;
+  --text-tertiary: #6b7484;
+  --text-inverse: #0c0e13;
+
+  --success: #4ade80;
+  --success-bg: #0f2a1c;
+  --warning: #fbbf24;
+  --warning-bg: #2e2410;
+  --danger: #f87171;
+  --danger-bg: #2f1517;
+  --info: #60a5fa;
+  --info-bg: #12233a;
+  --neutral-bg: #1b2028;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 12px 24px -6px rgba(0, 0, 0, 0.55);
+  --shadow-focus: 0 0 0 3px rgba(96, 165, 250, 0.2);
+}

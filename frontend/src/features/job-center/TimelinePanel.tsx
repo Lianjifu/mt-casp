@@ -24,14 +24,14 @@ export function TimelinePanel({ jobId }: { jobId: string }) {
 
   if (items.length === 0) {
     return (
-      <Card>
+      <Card className="app-card">
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有状态迁移记录" />
       </Card>
     )
   }
 
   return (
-    <Card>
+    <Card className="app-card">
       <Timeline
         items={items.map((event, index) => {
           const previous = index > 0 ? items[index - 1] : null

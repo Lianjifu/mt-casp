@@ -33,16 +33,18 @@ export const queryKeys = {
   artifacts: (params?: unknown) => ['artifacts', params] as const,
   groups: () => ['groups'] as const,
   group: (id: string) => ['group', id] as const,
-  workflows: () => ['workflows'] as const,
+  workflows: (params?: unknown) => ['workflows', params] as const,
   workflow: (id: string) => ['workflow', id] as const,
   adminTenants: () => ['admin-tenants'] as const,
   adminTenant: (id: string) => ['admin-tenant', id] as const,
   adminClusters: () => ['admin-clusters'] as const,
   adminPools: (clusterId: string) => ['admin-pools', clusterId] as const,
+  adminResourcePools: () => ['admin-resource-pools'] as const,
   adminQuotas: (tenantId: string) => ['admin-quotas', tenantId] as const,
   adminPriceBooks: () => ['admin-price-books'] as const,
   adminAudit: (params?: unknown) => ['admin-audit', params] as const,
   resourcePools: () => ['resource-pools'] as const,
+  permissions: () => ['permissions'] as const,
 }
 
 export type JobResponse = Schemas['JobResponse']

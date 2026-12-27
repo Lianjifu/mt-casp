@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api, type Schemas } from './client'
+import { api, type QueryValue, type Schemas } from './client'
 import { type Page, queryKeys } from './common'
 import type { JobStatus } from '@/types'
 
@@ -14,10 +14,17 @@ export type JobListParams = {
   status?: JobStatus[]
   cursor?: string
   limit?: number
+  /** 任务名模糊匹配，也接受完整任务 ID 精确查 */
+  q?: string
+  /** 页面只要数据做映射时可以不拉 */
+  enabled?: boolean
 }
 
 export function fetchJobs(params: JobListParams = {}) {
-  return api.get<Page<Schemas['JobResponse']>>('/api/v1/jobs', { query: params })
+  // **``enabled`` 是前端开关，不是查询条件**——不能当成查询参数发给后端
+  const query: Record<string, QueryValue> = { ...params }
+  delete query.enabled
+  return api.get<Page<Schemas['JobResponse']>>('/api/v1/jobs', { query })
 }
 
 export function fetchJob(jobId: string) {
@@ -50,6 +57,8 @@ export function useJobs(params: JobListParams = {}) {
     queryKey: queryKeys.jobs(params),
     queryFn: () => fetchJobs(params),
     staleTime: 5_000,
+    // 有些页面只要作业名做标签映射，不需要时可以不拉
+    enabled: params.enabled !== false,
     // 列表里只要有活跃任务就轮询；页面不可见时暂停
     refetchInterval: (query) => {
       if (typeof document !== 'undefined' && document.hidden) {

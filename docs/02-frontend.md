@@ -93,21 +93,25 @@ frontend/
 | 路径 | 页面 | 所需权限 |
 | --- | --- | --- |
 | `/` | 工作台 | 登录 |
-| `/projects` | 项目列表 | 登录 |
+| `/projects` | 项目管理 | 登录 |
 | `/projects/:projectId` | 项目概览（任务/文件/用量） | 项目成员 |
 | `/projects/:projectId/settings` | 项目设置与成员 | PROJECT_ADMIN |
-| `/catalog` | 软件目录 | 登录 |
+| `/catalog` | 软件管理 | 登录 |
 | `/catalog/applications/:appId` | 软件详情与版本 | 登录 |
-| `/jobs` | 任务中心 | 登录 |
-| `/jobs/new` | 创建任务向导 | RESEARCHER+ |
-| `/jobs/:jobId` | 任务详情 | 任务所属项目成员 |
+| `/jobs` | 作业管理 | 登录 |
+| `/jobs/new` | 创建作业向导 | RESEARCHER+ |
+| `/jobs/:jobId` | 作业详情 | 作业所属项目成员 |
+| `/workflows` | 工作流引擎（列表） | job.submit |
+| `/workflows/new` | 工作流编排向导 | job.submit |
+| `/workflows/:workflowId` | 工作流详情（步骤依赖图） | 项目成员 |
 | `/batches` | 批次列表 | 登录 |
 | `/batches/new` | 创建批次 | RESEARCHER+ |
 | `/batches/:batchId` | 批次详情 | 项目成员 |
 | `/usage` | 用量统计（含成本估算） | 登录 |
-| `/files` | 科研数据检索 | 登录 |
+| `/files` | 数据管理 | 登录 |
 | `/groups` | 课题组列表 | TENANT_ADMIN |
 | `/groups/:groupId` | 课题组详情（组员、项目） | 组员 / TENANT_ADMIN |
+| `/permissions` | 权限管理（角色 × 能力速查、成员分布） | group.manage |
 
 **管理后台**（`AdminLayout`，前缀 `/admin`）
 
@@ -115,9 +119,9 @@ frontend/
 | --- | --- | --- |
 | `/admin/tenants` | 租户管理 | PLATFORM_ADMIN |
 | `/admin/tenants/:tenantId` | 租户详情（成员、配额、授权） | PLATFORM_ADMIN |
-| `/admin/clusters` | 集群与节点 | PLATFORM_ADMIN |
-| `/admin/clusters/:clusterId/pools` | 资源池 | PLATFORM_ADMIN |
-| `/admin/quotas` | 配额总览 | PLATFORM_ADMIN |
+| `/admin/clusters` | 集群管理（心跳、队列压力、可用软件） | PLATFORM_ADMIN |
+| `/admin/resource-pools` | 资源池管理（分区与容量） | PLATFORM_ADMIN |
+| `/admin/quotas` | 配额管理 | PLATFORM_ADMIN |
 | `/admin/price-books` | 单价簿管理 | PLATFORM_ADMIN |
 | `/admin/applications` | 软件注册表 | PLATFORM_ADMIN |
 | `/admin/templates` | 模板版本管理 | PLATFORM_ADMIN |
@@ -360,11 +364,20 @@ const keys = {
 
 ## 7. 主题与视觉规范
 
-- AntD ConfigProvider 定制：主色（科研蓝 `#1668dc`）、成功/警告/错误色、圆角 6px、字体栈系统优先。
-- 表格默认紧凑密度（`size="middle"`），支持切换 `small`；长文本省略 + Tooltip。
-- 数字对齐：核时、时长等右对齐并使用等宽数字（`font-variant-numeric: tabular-nums`）。
+**一套令牌管两套主题**——明暗只换值，不换结构。
+
+- 令牌定义在 `styles/tokens.css`（CSS 变量）与 `constants/theme.ts`（AntD token），
+  两处取值必须一致；`ConfigProvider` 的 token 与 `<html data-theme>` 同时切换。
+- 主色：科研蓝 `#2563eb`（暗色下 `#60a5fa`）；成功/警告/错误 `#16a34a` / `#d97706` / `#dc2626`。
+- 中性色偏冷（Slate 家族），让主色成为唯一有彩色的东西；
+  层级靠「1px 边框 + 极淡阴影」拉开，不用重阴影。
+- 圆角：控件 8px、卡片 12px；控件高度 34px。
+- 间距走 8px 网格（`--sp-1` 至 `--sp-10`）。
+- 层级用 `.app-card` / `.stat-card` / `.filter-bar` / `.metric-tile` 等工具类，
+  页面不写死颜色与圆角。
+- 表格默认紧凑密度（`size="middle"`）；数字对齐用等宽数字（`font-variant-numeric: tabular-nums`）。
 - 状态色同时配合图标与文字，不单独依赖颜色（无障碍要求）。
-- 暗色模式：跟随系统，可手动覆盖。
+- 暗色模式：跟随系统，可手动覆盖；系统偏好变化时实时生效，不需刷新。
 - 响应式：≥1280px 三栏；1024–1280px 两栏；<1024px 侧栏折叠，表格转卡片列表。
 
 ---
