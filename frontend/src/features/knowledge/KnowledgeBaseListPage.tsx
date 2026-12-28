@@ -225,6 +225,7 @@ export function KnowledgeBaseListPage() {
         hasMore={page.hasMore}
         loading={page.loadingMore}
         count={items.length}
+        unit="个"
         onLoadMore={page.loadMore}
       />
 

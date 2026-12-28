@@ -13,15 +13,17 @@ interface LoadMoreProps {
   loading?: boolean
   /** 已加载条数 */
   count?: number
+  /** 量词——"个"、"篇"、"条" */
+  unit?: string
   onLoadMore: () => void
 }
 
-export function LoadMore({ hasMore, loading, count, onLoadMore }: LoadMoreProps) {
+export function LoadMore({ hasMore, loading, count, unit = '条', onLoadMore }: LoadMoreProps) {
   if (!hasMore) {
     return count ? (
       <div className="load-more">
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          已显示全部 {count} 条
+          已显示全部 {count} {unit}
         </Typography.Text>
       </div>
     ) : null
@@ -31,7 +33,7 @@ export function LoadMore({ hasMore, loading, count, onLoadMore }: LoadMoreProps)
       <Space>
         {count !== undefined ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            已加载 {count} 条
+            已加载 {count} {unit}
           </Typography.Text>
         ) : null}
         <Button size="small" loading={loading} icon={<DownOutlined />} onClick={onLoadMore}>
