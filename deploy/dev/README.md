@@ -143,7 +143,7 @@ INCAR、KPOINTS、POSCAR、提交脚本、收敛表、能带与态密度数据�
 | 原因 | 含义 |
 | --- | --- |
 | `CLUSTER_UNHEALTHY` | Executor 没在发心跳——检查它是否在跑 |
-| `SOFTWARE_UNAVAILABLE` | 集群快照里没有模板要的软件——**演示集群只装了演示求解器**（`demo/1.0.0`），所以只有「示例计算」模板派得出去；目录里的 VASP / LAMMPS 等要真实集群装上对应模块 |
+| `SOFTWARE_UNAVAILABLE` | 集群快照里没有模板要的软件——检查集群上报的模块清单（演示环境由 `FAKE_SLURM_SOFTWARE` 决定） |
 | `POOL_CAPACITY_EXCEEDED` | 资源池容量不够——`register_cluster.py` 的 `--total-cpu` 等 |
 | `RESOURCE_OUT_OF_BOUNDS` | 申请的资源超出模板或软件版本允许的范围 |
 
