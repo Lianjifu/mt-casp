@@ -41,6 +41,29 @@ export const SESSION_STATUS_META: Record<string, StatusMeta> = {
   FAILED: { label: '分配失败', color: 'error' },
 }
 
+/** 工作流运行状态（与后端 `WorkflowRunStatus` 一致）。 */
+export const WORKFLOW_STATUS_META: Record<string, StatusMeta> = {
+  RUNNING: { label: '运行中', color: 'processing', pulsing: true },
+  DONE: { label: '已完成', color: 'success' },
+  FAILED: { label: '失败', color: 'error' },
+  CANCELLED: { label: '已取消', color: 'warning' },
+}
+
+/**
+ * 工作流步骤状态。
+ *
+ * **步骤状态与作业状态是两套枚举**——作业状态标签不能直接套，
+ * 否则会出现"PENDING"这种没翻译的英文。
+ */
+export const STEP_STATUS_META: Record<string, StatusMeta> = {
+  PENDING: { label: '等待上游', color: 'default' },
+  RUNNING: { label: '运行中', color: 'processing', pulsing: true },
+  SUBMITTED: { label: '已提交', color: 'processing' },
+  SUCCEEDED: { label: '已完成', color: 'success' },
+  FAILED: { label: '失败', color: 'error' },
+  CANCELLED: { label: '已取消', color: 'warning' },
+}
+
 export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
   CREATING: { label: '生成中', color: 'processing' },
   RUNNING: { label: '运行中', color: 'processing', pulsing: true },
@@ -99,6 +122,16 @@ export function jobStatusMeta(status: string): StatusMeta {
 /** 会话状态兜底——后端加了新状态时前端不至于渲染空白。 */
 export function sessionStatusMeta(status: string): StatusMeta {
   return SESSION_STATUS_META[status] ?? { label: status, color: 'default' }
+}
+
+/** 工作流状态兜底。 */
+export function workflowStatusMeta(status: string): StatusMeta {
+  return WORKFLOW_STATUS_META[status] ?? { label: status, color: 'default' }
+}
+
+/** 步骤状态兜底。 */
+export function stepStatusMeta(status: string): StatusMeta {
+  return STEP_STATUS_META[status] ?? { label: status, color: 'default' }
 }
 
 export function batchStatusMeta(status: string): StatusMeta {

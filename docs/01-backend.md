@@ -1173,6 +1173,15 @@ POST   /api/v1/batches/{batch_id}/retry_failed  失败重试
 GET    /api/v1/batches/{batch_id}/export   失败原因导出 CSV
 ```
 
+**工作流**
+
+```
+POST   /api/v1/workflows                    创建工作流（定义一次性校验）
+GET    /api/v1/workflows?project_id=&status=  工作流列表（status 支持 RUNNING/DONE/FAILED/CANCELLED）
+GET    /api/v1/workflows/{run_id}           工作流详情（含步骤与状态分布）
+GET    /api/v1/workflows/{run_id}/steps     步骤列表
+```
+
 **配额与用量**
 
 ```

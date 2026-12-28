@@ -85,6 +85,7 @@ def list_workflows(
     session: DbSession,
     ctx: TenantCtx,
     project_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, ge=1),
 ) -> Page[WorkflowRunResponse]:
@@ -100,6 +101,7 @@ def list_workflows(
         tenant_id=ctx.tenant_id,
         project_id=project_id,
         project_ids=visible,
+        status=status,
         after=_after(cursor),
         # **多取一条**——靠它判断还有没有下一页
         limit=size + 1,

@@ -17,6 +17,7 @@ import {
   Col,
   Form,
   Input,
+  Modal,
   Row,
   Select,
   Space,
@@ -31,7 +32,9 @@ import { useNavigate } from 'react-router-dom'
 import { useProjects } from '@/api/projects'
 import { useTemplates } from '@/api/catalog'
 import { useCreateWorkflow, type WorkflowStepDraft } from '@/api/workflows'
+import { parseTemplateSpec } from '@/api/templateSpec'
 import { Page } from '@/components/common/Page'
+import { ParameterForm } from '@/components/forms/ParameterForm'
 
 interface StepRow extends WorkflowStepDraft {
   key: string
@@ -50,6 +53,9 @@ export function WorkflowCreatePage() {
   const templates = useTemplates()
   const create = useCreateWorkflow()
   const [steps, setSteps] = useState<StepRow[]>([])
+  /** 正在编辑参数的步骤——**按步骤单独传参**，参数按模板的 Schema 校验。 */
+  const [paramStepKey, setParamStepKey] = useState<string | null>(null)
+  const [paramForm] = Form.useForm()
 
   const templateOptions = useMemo(
     () =>
@@ -86,6 +92,14 @@ export function WorkflowCreatePage() {
           depends_on: step.depends_on?.map((dep) => (dep > index ? dep - 1 : dep)).filter((dep) => dep >= 0),
         })),
     )
+  }
+
+  /** 打开某一步的参数表单——**先填上模板的默认值**，用户只改要改的。 */
+  function openParameters(step: StepRow) {
+    const template = (templates.data ?? []).find((item) => item.id === step.template_version_id)
+    const spec = parseTemplateSpec(template?.spec)
+    paramForm.setFieldsValue({ ...spec.defaults, ...(step.parameters ?? {}) })
+    setParamStepKey(step.key)
   }
 
   function updateStep(key: string, patch: Partial<StepRow>) {
@@ -126,6 +140,13 @@ export function WorkflowCreatePage() {
       message.error(error instanceof Error ? error.message : '创建失败')
     }
   }
+
+  /** 正在编辑参数的那一步与它的模板 Schema。 */
+  const paramStep = steps.find((step) => step.key === paramStepKey)
+  const paramTemplate = (templates.data ?? []).find(
+    (template) => template.id === paramStep?.template_version_id,
+  )
+  const paramSchema = parseTemplateSpec(paramTemplate?.spec).schema
 
   const columns: ColumnsType<StepRow> = [
     {
@@ -184,6 +205,24 @@ export function WorkflowCreatePage() {
             .map((step) => ({ value: step.index, label: `步骤 ${step.index}` }))}
         />
       ),
+    },
+    {
+      title: '参数',
+      key: 'parameters',
+      width: 130,
+      render: (_, record) => {
+        const count = Object.keys(record.parameters ?? {}).length
+        return (
+          <Button
+            size="small"
+            type="link"
+            disabled={!record.template_version_id}
+            onClick={() => openParameters(record)}
+          >
+            {count > 0 ? `已填 ${count} 项` : '设置参数'}
+          </Button>
+        )
+      },
     },
     {
       title: '操作',
@@ -265,6 +304,31 @@ export function WorkflowCreatePage() {
           />
         )}
       </Card>
+
+      <Modal
+        title={paramStep ? `步骤 ${paramStep.index} 的参数` : '步骤参数'}
+        open={paramStepKey !== null}
+        onCancel={() => setParamStepKey(null)}
+        okText="保存"
+        cancelText="取消"
+        onOk={async () => {
+          const values = await paramForm.validateFields()
+          if (paramStepKey) {
+            updateStep(paramStepKey, { parameters: values })
+          }
+          setParamStepKey(null)
+        }}
+      >
+        <Form form={paramForm} layout="vertical">
+          {Object.keys(paramSchema.properties ?? {}).length === 0 ? (
+            <Typography.Text type="secondary">
+              这个模板没有声明参数——直接用它自己带的默认值。
+            </Typography.Text>
+          ) : (
+            <ParameterForm schema={paramSchema} />
+          )}
+        </Form>
+      </Modal>
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col span={24}>

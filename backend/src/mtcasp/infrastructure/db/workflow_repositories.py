@@ -71,10 +71,11 @@ class WorkflowRunRepository:
         tenant_id: uuid.UUID,
         project_id: uuid.UUID | None = None,
         project_ids: list[uuid.UUID] | None = None,
+        status: str | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
     ) -> list[WorkflowRun]:
-        """按 ``(created_at, id)`` 游标翻页。"""
+        """按 ``(created_at, id)`` 游标翻页，**最新的工作流在最前面**。"""
         stmt: Select[Any] = select(WorkflowRunModel).where(WorkflowRunModel.tenant_id == tenant_id)
         if project_id is not None:
             stmt = stmt.where(WorkflowRunModel.project_id == project_id)
@@ -82,13 +83,18 @@ class WorkflowRunRepository:
             if not project_ids:
                 return []
             stmt = stmt.where(WorkflowRunModel.project_id.in_(project_ids))
+        if status is not None:
+            stmt = stmt.where(WorkflowRunModel.status == status)
         if after is not None:
+            # **倒序翻页**——游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, run_id = after
             stmt = stmt.where(
-                (WorkflowRunModel.created_at > created_at)
-                | ((WorkflowRunModel.created_at == created_at) & (WorkflowRunModel.id > run_id))
+                (WorkflowRunModel.created_at < created_at)
+                | ((WorkflowRunModel.created_at == created_at) & (WorkflowRunModel.id < run_id))
             )
-        stmt = stmt.order_by(WorkflowRunModel.created_at, WorkflowRunModel.id).limit(limit)
+        stmt = stmt.order_by(WorkflowRunModel.created_at.desc(), WorkflowRunModel.id.desc()).limit(
+            limit
+        )
         models = self._session.execute(stmt).scalars().all()
         return [_to_run(model) for model in models]
 

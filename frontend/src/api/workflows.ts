@@ -54,6 +54,14 @@ export function useWorkflows(params: WorkflowListParams = {}) {
     queryKey: queryKeys.workflows(params),
     queryFn: () => fetchWorkflows(params),
     staleTime: 5_000,
+    // **有工作流在跑就轮询**——步骤在后台推进，状态一直在变
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const items = query.state.data?.items ?? []
+      return items.some((item) => item.status === 'RUNNING') ? 5_000 : false
+    },
   })
 }
 
@@ -63,6 +71,13 @@ export function useWorkflow(runId: string | undefined) {
     queryFn: () => fetchWorkflow(runId as string),
     enabled: Boolean(runId),
     staleTime: 3_000,
+    // 编排跑到一半，步骤状态一直在变
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      return query.state.data?.status === 'RUNNING' ? 5_000 : false
+    },
   })
 }
 
@@ -72,6 +87,15 @@ export function useWorkflowSteps(runId: string | undefined) {
     queryFn: () => fetchWorkflowSteps(runId as string),
     enabled: Boolean(runId),
     staleTime: 3_000,
+    // 还有步骤没落终态就继续轮询
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const steps = query.state.data ?? []
+      const terminal = ['SUCCEEDED', 'FAILED', 'CANCELLED']
+      return steps.some((step) => !terminal.includes(step.status)) ? 5_000 : false
+    },
   })
 }
 

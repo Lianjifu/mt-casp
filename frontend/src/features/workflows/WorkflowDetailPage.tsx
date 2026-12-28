@@ -12,6 +12,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
+import { useProjects } from '@/api/projects'
 import { useWorkflow, useWorkflowSteps } from '@/api/workflows'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Page } from '@/components/common/Page'
@@ -26,26 +27,19 @@ function stepClass(status: string): string {
   return 'step-node'
 }
 
-/**
- * 步骤状态 → 中文。
- *
- * **步骤状态与作业状态是两套枚举**——作业状态标签不能直接套，
- * 否则会出现"PENDING"这种没翻译的英文。
- */
-const STEP_STATUS_LABEL: Record<string, string> = {
-  PENDING: '等待上游',
-  RUNNING: '运行中',
-  SUBMITTED: '已提交',
-  SUCCEEDED: '已完成',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-}
-
 export function WorkflowDetailPage() {
   const { workflowId = '' } = useParams()
   const navigate = useNavigate()
   const workflow = useWorkflow(workflowId)
   const stepsQuery = useWorkflowSteps(workflowId)
+  const projects = useProjects()
+
+  const projectName = useMemo(() => {
+    const project = (projects.data?.items ?? []).find(
+      (item) => item.id === workflow.data?.project_id,
+    )
+    return project?.name ?? workflow.data?.project_id.slice(0, 8) ?? '—'
+  }, [projects.data, workflow.data])
 
   const steps = useMemo(
     () => stepsQuery.data ?? workflow.data?.steps ?? [],
@@ -66,21 +60,7 @@ export function WorkflowDetailPage() {
       dataIndex: 'status',
       key: 'status',
       width: 130,
-      render: (value: string) => (
-        <Tag
-          color={
-            value === 'SUCCEEDED'
-              ? 'success'
-              : value === 'FAILED'
-                ? 'error'
-                : value === 'RUNNING' || value === 'SUBMITTED'
-                  ? 'processing'
-                  : 'default'
-          }
-        >
-          {STEP_STATUS_LABEL[value] ?? value}
-        </Tag>
-      ),
+      render: (value: string) => <StatusTag status={value} kind="step" />,
     },
     {
       title: '依赖',
@@ -210,19 +190,7 @@ export function WorkflowDetailPage() {
                             <Space direction="vertical" size={2} style={{ width: '100%' }}>
                               <Space size={6}>
                                 <Typography.Text strong>步骤 {step.step_index}</Typography.Text>
-                                <Tag
-                                  color={
-                                    step.status === 'SUCCEEDED'
-                                      ? 'success'
-                                      : step.status === 'FAILED'
-                                        ? 'error'
-                                        : step.status === 'RUNNING' || step.status === 'SUBMITTED'
-                                          ? 'processing'
-                                          : 'default'
-                                  }
-                                >
-                                  {STEP_STATUS_LABEL[step.status] ?? step.status}
-                                </Tag>
+                                <StatusTag status={step.status} kind="step" />
                               </Space>
                               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                                 模板 {step.template_version_id.slice(0, 8)}
@@ -247,7 +215,7 @@ export function WorkflowDetailPage() {
           <Card size="small" title="基本信息" className="app-card">
             <Descriptions size="small" column={1}>
               <Descriptions.Item label="工作流 ID">{record.id}</Descriptions.Item>
-              <Descriptions.Item label="项目">{record.project_id.slice(0, 8)}</Descriptions.Item>
+              <Descriptions.Item label="项目">{projectName}</Descriptions.Item>
               <Descriptions.Item label="步骤数">{steps.length}</Descriptions.Item>
               <Descriptions.Item label="创建时间">
                 {record.created_at ? new Date(record.created_at).toLocaleString('zh-CN') : '—'}

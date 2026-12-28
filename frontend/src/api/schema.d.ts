@@ -6871,6 +6871,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string | null;
+                status?: string | null;
                 cursor?: string | null;
                 limit?: number | null;
             };

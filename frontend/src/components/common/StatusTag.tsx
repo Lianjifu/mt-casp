@@ -14,7 +14,13 @@ import {
 import { Tag } from 'antd'
 import type { CSSProperties } from 'react'
 
-import { batchStatusMeta, jobStatusMeta, sessionStatusMeta } from '@/constants/status'
+import {
+  batchStatusMeta,
+  jobStatusMeta,
+  sessionStatusMeta,
+  stepStatusMeta,
+  workflowStatusMeta,
+} from '@/constants/status'
 
 const ACTIVE_ICON = <LoadingOutlined style={{ fontSize: 12 }} />
 const SUCCESS_ICON = <CheckCircleFilled style={{ fontSize: 12 }} />
@@ -47,14 +53,18 @@ export function StatusTag({
   kind = 'job',
 }: {
   status: string
-  kind?: 'job' | 'batch' | 'session'
+  kind?: 'job' | 'batch' | 'session' | 'workflow' | 'step'
 }) {
   const meta =
     kind === 'job'
       ? jobStatusMeta(status)
       : kind === 'session'
         ? sessionStatusMeta(status)
-        : batchStatusMeta(status)
+        : kind === 'workflow'
+          ? workflowStatusMeta(status)
+          : kind === 'step'
+            ? stepStatusMeta(status)
+            : batchStatusMeta(status)
   return (
     <Tag color={meta.color} icon={iconFor(meta.color)} style={meta.pulsing ? pulseStyle : undefined}>
       {meta.label}
