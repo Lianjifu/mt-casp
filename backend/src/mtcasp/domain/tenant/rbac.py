@@ -234,7 +234,6 @@ RESOLUTION_ORDER: tuple[str, ...] = (
 )
 
 
-
 def resolve_capabilities(
     *,
     tenant_role: TenantRole | None = None,

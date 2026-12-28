@@ -10,13 +10,14 @@
 
 <p align="center">
   <a href="#快速开始"><img alt="Quick Start" src="https://img.shields.io/badge/Quick%20Start-5%20min-6828d8?style=for-the-badge" /></a>
-  <a href="#功能模块"><img alt="API Paths" src="https://img.shields.io/badge/API%20Paths-74-f87818?style=for-the-badge" /></a>
-  <a href="#技术架构"><img alt="Tables" src="https://img.shields.io/badge/Tables-40-0f766e?style=for-the-badge" /></a>
-  <a href="#部署与校验"><img alt="Tests" src="https://img.shields.io/badge/Tests-599%20passed-brightgreen?style=for-the-badge" /></a>
+  <a href="#功能模块"><img alt="API Paths" src="https://img.shields.io/badge/API%20Paths-105-f87818?style=for-the-badge" /></a>
+  <a href="#技术架构"><img alt="Tables" src="https://img.shields.io/badge/Tables-46-0f766e?style=for-the-badge" /></a>
+  <a href="#部署与校验"><img alt="Tests" src="https://img.shields.io/badge/Tests-683%20passed-brightgreen?style=for-the-badge" /></a>
 </p>
 
 <p align="center">
   <a href="#项目介绍">项目介绍</a> ·
+  <a href="#界面">界面</a> ·
   <a href="#产品价值">产品价值</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -48,8 +49,51 @@ Slurm 负责节点分配与进程管理。
 | 集群侧执行代理出站拉命令、平台不连集群 | 往集群推送消息、需要集群开放入站端口的架构 |
 | 按 sacct 记账、按单价算账的用量与成本 | 自己估一个核时数就当账本的统计 |
 
-**当前状态**：后端已完整实现并通过验证（599 条用例、40 张表、74 条对外路径）；
-前端与真实集群接入尚未开始，边界见 [当前边界](#当前边界)。
+**当前状态**：后端全链路与前端门户 / 管理后台均已实现并通过验证
+（683 条用例、46 张表、105 条对外路径、38 个前端页面）；
+真实集群接入尚未验证，边界见 [当前边界](#当前边界)。
+
+---
+
+## 界面
+
+科研门户与平台管理后台共用一套设计令牌（明暗双主题），页面按「工作台 → 作业 → 结果 → 用量」的主线组织。
+
+### 工作台与作业
+
+| 工作台 | 作业管理 | 作业详情 |
+|---|---|---|
+| ![工作台](docs/images/dashboard.png) | ![作业管理](docs/images/jobs.png) | ![作业详情](docs/images/job-detail.png) |
+
+### 批量计算与工作流
+
+| 批量计算 | 批次详情 | 工作流引擎 |
+|---|---|---|
+| ![批量计算](docs/images/batches.png) | ![批次详情](docs/images/batch-detail.png) | ![工作流引擎](docs/images/workflows.png) |
+
+### 软件目录与项目
+
+| 软件管理 | 项目管理 | 新建作业 |
+|---|---|---|
+| ![软件管理](docs/images/catalog.png) | ![项目管理](docs/images/projects.png) | ![新建作业](docs/images/job-create.png) |
+
+### 组织与权限
+
+| 成员与邀请 | 权限管理 | 课题组 |
+|---|---|---|
+| ![成员与邀请](docs/images/members.png) | ![权限管理](docs/images/permissions.png) | ![课题组](docs/images/groups.png) |
+
+### 用量与数据
+
+| 用量统计 | 文件管理 | 知识库 |
+|---|---|---|
+| ![用量统计](docs/images/usage.png) | ![文件管理](docs/images/files.png) | ![知识库](docs/images/knowledge.png) |
+
+### 交互式会话
+
+| 交互式会话 |
+|---|
+| ![交互式会话](docs/images/sessions.png) |
 
 ---
 
@@ -153,6 +197,18 @@ Slurm 负责节点分配与进程管理。
 - **管理后台 API**：租户、集群、资源池、配额、模板发布、数据授权、审计查询——全部要求平台管理员身份
 - **保留期清理**：过期产物按保留类定期清理，接在协调器的定时流程里
 
+### 前端 · 门户与管理后台
+
+**两套布局，一套设计令牌。** 科研门户按「概览 / 算力与作业 / 资源与数据 / 用量与成本」组织，
+管理后台按「平台接入 / 策略与计费 / 组织与权限 / 内容与审计 / 平台设置」组织。
+
+- **能力驱动的路由守卫**：页面可见性由后端下发的能力集合决定，前端不硬编码角色表
+- **权限矩阵来自后端**：角色与能力的对应关系由 `GET /api/v1/permissions/matrix` 下发，页面只渲染不改写
+- **成员可改角色**：租户管理员能在权限页直接调整成员在租户内的角色，不能降级最后一个租户管理员
+- **设计令牌层**：CSS 自定义属性 + AntD `ConfigProvider` 双层落地，明暗主题与密度可切换
+- **状态与枚举中文名统一**：状态色板、中文名、可计价资源类型集中在 `src/constants/`，后端加枚举前端同步改
+- **轮询策略分级**：运行中的作业自动刷新，历史作业不轮询
+
 ---
 
 ## 快速开始
@@ -202,30 +258,56 @@ python -m mtcasp.entrypoints.api
 ./deploy/dev/local-stack.sh up
 ```
 
+起来之后打开 http://localhost:5180 ，登录页上直接列了三个演示账号（点一下就登录）：
+
+| 账号 | 身份 | 登录后落在 |
+| --- | --- | --- |
+| `admin@example.com` | 平台管理员 | `/admin/tenants` |
+| `tenant-admin@example.com` | 租户管理员（租户 `demo`） | `/` |
+| `tenant-operator@example.com` | 租户操作员（租户 `demo`） | `/` |
+
+密码都是 `ChangeMe123!`。**生产构建不设 `VITE_DEMO_ACCOUNTS`，演示口令不进产物。**
+
+这条命令顺带造出一份可看的演示数据——**不是为了填页面，是为了让每条链路真的跑过一遍**：
+
+| 造了什么 | 走的哪条路 |
+| --- | --- |
+| 一个月的历史作业与用量 | 作业 → 尝试 → 调度器记账（`record_attempt_usage`），成本按价簿算 |
+| 一个 12 分片的截断能扫描批次 | 参数网格生成分片 → 派发 → 采集，12 个分片各自带不同的 `encut` |
+| 一条两步工作流 | 第一步「结构优化」产出 `result.txt`，第二步「静态自洽」把它当输入读进来 |
+| 8 个仿真软件与模板 | VASP / Quantum ESPRESSO / LAMMPS …… 集群快照报上去这些模块，作业才派得出去 |
+
 详见 [deploy/dev/README.md](deploy/dev/README.md)。
 
 ---
 
 ## 功能模块
 
-### 对外接口（74 条路径，按域）
+### 对外接口（105 条路径，按域）
 
 | 域 | 路径前缀 | 条数 | 说明 |
 |---|---|---|---|
 | 管理后台 | `/api/v1/admin/*` | 16 | 租户、集群、资源池、配额、模板发布、数据授权、审计查询（仅平台管理员） |
-| 项目与成员 | `/api/v1/projects/*` | 9 | 项目 CRUD、成员管理、乐观锁更新、课题组授权 |
-| 批次 | `/api/v1/batches/*` | 9 | 创建、列表、详情、分片、取消、失败重试、汇总、结果打包导出 |
+| 项目与成员 | `/api/v1/projects/*` | 10 | 项目 CRUD、成员管理、乐观锁更新、课题组授权 |
 | 集群执行 | `/api/v1/executor/*` | 9 | 心跳、命令拉取与回执、提交回写、状态上报、记账上报、产物直传与登记、输入地址续签 |
-| 探针 | `/healthz` `/readyz` `/metrics` | 6 | 存活、就绪、Prometheus 指标 |
-| 课题组 | `/api/v1/groups/*` | 6 | 建组、成员增删、跨组项目授权 |
-| 软件与模板 | `/api/v1/catalog/*` | 6 | 软件列表、版本、模板查询、参数预校验 |
+| 批次 | `/api/v1/batches/*` | 8 | 创建、列表、详情、分片、取消、失败重试、汇总、结果打包导出 |
+| 文件与知识库 | `/api/v1/knowledge-bases/*` | 7 | 知识库 CRUD、材料上传、分块、检索问答 |
 | 任务 | `/api/v1/jobs/*` | 6 | 提交、列表、详情、事件、取消、重试 |
 | 认证 | `/api/v1/auth/*` | 5 | 登录、刷新、登出、改密、权限视图 |
+| 交互式会话 | `/api/v1/sessions/*` | 5 | 申请节点、列表、详情、释放、日志 |
+| 课题组 | `/api/v1/groups/*` | 4 | 建组、成员增删、跨组项目授权 |
+| 成员邀请 | `/api/v1/invitations/*` | 4 | 发邀请、待接受清单、接受、撤销 |
 | 用量与成本 | `/api/v1/usage/*` | 4 | 统计、明细、成本估算、CSV 导出 |
-| 工作流 | `/api/v1/workflows/*` | 4 | 定义、推进、详情 |
-| 文件 | `/api/v1/files/*` | 4 | 上传地址、登记、预签名直传 |
+| 权限矩阵 | `/api/v1/permissions/*` | 3 | 角色能力矩阵、成员角色清单、角色调整 |
 | 产物 | `/api/v1/artifacts/*` | 3 | 检索、详情、批量下载地址 |
-| 配额 | `/api/v1/quotas` | 1 | 生效值 / 已用 / 剩余 |
+| 软件与模板 | `/api/v1/templates/*` | 3 | 模板列表、版本、参数预校验 |
+| 工作流 | `/api/v1/workflows/*` | 3 | 定义、推进、详情 |
+| 文件 | `/api/v1/files/*` | 3 | 上传地址、登记、预签名直传 |
+| 配额 | `/api/v1/quotas/*` | 2 | 生效值 / 已用 / 剩余（租户级与项目级） |
+| 软件目录 | `/api/v1/applications/*` | 2 | 软件列表、详情 |
+| 成员目录 | `/api/v1/users/*` | 1 | 租户成员目录（供成员选择器使用） |
+| 资源池 | `/api/v1/resource-pools/*` | 1 | 资源池目录 |
+| 探针 | `/healthz` `/readyz` `/metrics` | 6 | 存活、就绪、Prometheus 指标（根路径与 `/api/v1` 各一份） |
 
 ### 进程与职责
 
@@ -245,33 +327,38 @@ python -m mtcasp.entrypoints.api
 ## 技术架构
 
 ```
-                    ┌──────────────────────────────────────────┐
-      科研门户 / 管理后台 │            接入层 mtcasp-api            │
-      AI 编排客户端 (HTTP)  │  FastAPI · JWT 鉴权 · 租户上下文中间件    │
-                    └───────────────┬──────────────────────────┘
-                                    │ 事务写 Job + Outbox Event
-                    ┌───────────────▼──────────────────────────┐
-                    │  PostgreSQL 16  （唯一事实来源）           │
-                    │  tenants/projects/jobs/attempts/...      │
-                    │  outbox_events · executor_commands · 令牌桶  │
-                    └──┬────────────┬──────────────┬────────────┘
-                       │            │              │
-      ┌────────────────▼───┐  ┌─────▼──────┐  ┌────▼────────┐
-      │  mtcasp-scheduler   │  │ mtcasp-    │  │ mtcasp-     │
-      │ 领取·过滤·评分·预占  │  │ worker     │  │ reconciler  │
-      │ 令牌桶·派发          │  │ 解析·判定  │  │ 对账·清理    │
-      └──────────┬──────────┘  │ 归档·计量  │  └────┬────────┘
-                 │             └─────┬──────┘       │
-                 │                   │              │
-      ┌──────────▼───────────────────▼──────────────▼──────────┐
-      │  Cluster Executor（部署在每个集群登录节点）            │
-      │  心跳/资源上报 · 输入准备 · sbatch 提交 · 状态同步      │
-      │  日志采集 · 结果直传 · scancel                        │
-      └──────────────┬─────────────────────────┬──────────────┘
-                     │ sbatch/squeue/sacct     │
-              ┌──────▼──────┐          ┌───────▼──────┐
-              │ Slurm 控制节点│         │ 计算节点 + NFS │
-              └─────────────┘          └──────────────┘
+      ┌─────────────────────────┐   ┌─────────────────────────┐
+      │  科研门户 (React)        │   │  管理后台 (React)        │
+      │  工作台·作业·结果·用量   │   │  租户·集群·配额·审计     │
+      └────────────┬────────────┘   └────────────┬────────────┘
+                   │  能力驱动的路由守卫 + TanStack Query
+      ┌────────────▼─────────────────────────────▼────────────┐
+      │                    接入层 mtcasp-api                   │
+      │        FastAPI · JWT 鉴权 · 租户上下文中间件            │
+      └───────────────┬──────────────────────────────────────┘
+                      │ 事务写 Job + Outbox Event
+      ┌───────────────▼──────────────────────────────────────┐
+      │  PostgreSQL 16  （唯一事实来源）                       │
+      │  tenants/projects/jobs/attempts/...                    │
+      │  outbox_events · executor_commands · 令牌桶              │
+      └──┬────────────┬──────────────┬────────────┬──────────┘
+         │            │              │            │
+  ┌──────▼─────┐ ┌────▼──────┐ ┌─────▼─────┐ ┌────▼──────────┐
+  │scheduler   │ │ mtcasp-   │ │ mtcasp-   │ │ mtcasp-       │
+  │领取·过滤·  │ │ worker    │ │ reconciler│ │ executor      │
+  │评分·预占·  │ │ 解析·判定 │ │ 对账·清理 │ │ 领命令·提交· │
+  │令牌桶·派发  │ │ 归档·计量 │ └────┬──────┘ │ 采集·回传      │
+  └──────┬─────┘ └─────┬──────┘      │        └────┬──────────┘
+         │             │             │             │
+  ┌──────▼─────────────▼─────────────▼─────────────▼──────────┐
+  │  Cluster Executor（部署在每个集群登录节点）               │
+  │  心跳/资源上报 · 输入准备 · sbatch 提交 · 状态同步         │
+  │  日志采集 · 结果直传 · scancel                             │
+  └──────────────┬─────────────────────────┬──────────────────┘
+                 │ sbatch/squeue/sacct     │
+          ┌──────▼──────┐          ┌───────▼──────┐
+          │ Slurm 控制节点│         │ 计算节点 + NFS │
+          └─────────────┘          └──────────────┘
 ```
 
 控制平面与执行平面解耦：平台重启不中断已运行作业，Executor 与平台各自可独立重启。
@@ -317,12 +404,14 @@ python -m mtcasp.entrypoints.api
 
 | 检查 | 结果 |
 | --- | --- |
-| `pytest`（全量，含集成与端到端） | **599 passed** |
+| `pytest`（全量，含集成与端到端） | **683 passed** |
 | `ruff check` / `ruff format --check` | 通过 |
-| `mypy --strict` | 通过（144 个源文件，domain 层零 `Any`） |
+| `mypy --strict` | 通过（167 个源文件，domain 层零 `Any`） |
 | `alembic upgrade head` / `downgrade` / `check` | 往返成功，无漂移 |
-| 文档 DDL 与 ORM 对照 | 一致（40 张表，CI 拦截漂移） |
-| OpenAPI 契约 | 74 条路径，已入库并由 CI 校验同步 |
+| 文档 DDL 与 ORM 对照 | 一致（46 张表，CI 拦截漂移） |
+| OpenAPI 契约 | 105 条路径，已入库并由 CI 校验同步 |
+| 前端 `tsc --noEmit` / `eslint` / `vite build` | 通过（38 个页面，无类型错误） |
+| 浏览器端到端走查 | 17 个页面截图零控制台报错 |
 
 CI 流水线：lint → 格式 → 类型 → 单测 → 迁移往返 → 迁移漂移 → 文档对照 → 集成测试 → 契约同步。
 
@@ -335,8 +424,10 @@ CI 流水线：lint → 格式 → 类型 → 单测 → 迁移往返 → 迁移
 | 状态 | 内容 |
 | --- | --- |
 | ✅ 已实现 | 后端全链路：鉴权与权限、模板与提交、调度与配额、批次与工作流、集群执行代理、结果判定与归档、计量与成本、观测与告警、管理后台 API |
-| ⬜ 未开工 | **前端**（门户与管理后台页面）；契约已导出 74 条路径，可据此生成类型与 Mock |
+| ✅ 已实现 | 前端门户与管理后台：38 个页面，覆盖工作台、作业、批量计算、工作流、交互式会话、软件目录、项目、课题组、成员邀请、权限矩阵、文件、知识库、用量统计与管理后台全套 |
 | ⬜ 未验证 | **真实集群**接入；Executor 目前只在假集群（`cluster_executor/testing/fake_slurm.py`）上跑通 |
+| ⬜ 未开工 | **预算与审批**、**账单核对**（流程图第三批）：整域缺失，前端无入口 |
+| ⬜ 部分 | **告警**：应用内只有 Prometheus 规则与指标，没有告警列表页；**租户开通向导**与**容量扩容**端点未做 |
 | ⬜ 暂缓 | 性能基线、恢复演练、解析器基准用例（需专用环境与算法团队基准算例）；Kubernetes 编排、CD 流水线、TLS 自动续期、跨地域多活、商业结算 |
 
 ---
@@ -349,4 +440,5 @@ CI 流水线：lint → 格式 → 类型 → 单测 → 迁移往返 → 迁移
 | [docs/02-frontend.md](docs/02-frontend.md) | 前端架构、路由与权限、页面清单、关键交互、组件与状态管理 |
 | [docs/03-delivery-plan.md](docs/03-delivery-plan.md) | 排期、验收清单、风险清单、组织接口约定 |
 | [docs/04-backend-tasklist.md](docs/04-backend-tasklist.md) | 后端任务清单与逐条 DoD、各批次实施记录与复核结论 |
+| [docs/05-frontend-tasklist.md](docs/05-frontend-tasklist.md) | 前端任务清单与实施记录 |
 | [backend/README.md](backend/README.md) | 后端目录约定、进程职责、开发命令 |

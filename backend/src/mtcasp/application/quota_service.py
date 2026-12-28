@@ -93,15 +93,11 @@ def get_project_quota_usage(
     没分配不代表上限是 0，而是"没设上限"。
     """
     quotas = QuotaRepository(session)
-    quota = quotas.get(
-        tenant_id=tenant_id, scope_type="PROJECT", scope_id=project_id
-    )
+    quota = quotas.get(tenant_id=tenant_id, scope_type="PROJECT", scope_id=project_id)
     reservations = ResourceReservationRepository(session)
     usage = reservations.usage_snapshot(tenant_id, project_id=project_id)
     active_jobs = reservations.active_job_count(tenant_id, project_id=project_id)
-    period = period_usage(
-        session, tenant_id=tenant_id, quota=quota, project_id=project_id
-    )
+    period = period_usage(session, tenant_id=tenant_id, quota=quota, project_id=project_id)
     return build_quota_usage(
         quota,
         usage,

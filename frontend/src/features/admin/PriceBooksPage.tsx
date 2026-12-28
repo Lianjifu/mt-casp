@@ -15,21 +15,16 @@ import { useMemo, useState } from 'react'
 
 import { activatePriceBook, addPriceItem, createPriceBook, usePriceBooks } from '@/api/admin'
 import type { Schemas } from '@/api/client'
+import { RESOURCE_TYPES, resourceTypeLabel } from '@/constants/resources'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
 
 /** 可计价资源类型——后端只认这四种。 */
-const RESOURCE_TYPES = [
-  { value: 'CPU_CORE_HOUR', label: 'CPU 核时' },
-  { value: 'GPU_HOUR', label: 'GPU 卡时' },
-  { value: 'MEM_GB_HOUR', label: '内存 GB 时' },
-  { value: 'STORAGE_GB_MONTH', label: '存储 GB 月' },
-]
-
-const RESOURCE_TYPE_LABEL: Record<string, string> = Object.fromEntries(
-  RESOURCE_TYPES.map((item) => [item.value, item.label]),
-)
+const RESOURCE_TYPE_OPTIONS = RESOURCE_TYPES.map((item) => ({
+  value: item.value,
+  label: item.label,
+}))
 
 const SCOPE_TYPES = [
   { value: 'GLOBAL', label: '全局' },
@@ -165,7 +160,7 @@ export function PriceBooksPage() {
       dataIndex: 'resource_type',
       key: 'resource_type',
       render: (value: string) => (
-        <Tag color="blue">{RESOURCE_TYPE_LABEL[value] ?? value}</Tag>
+        <Tag color="blue">{resourceTypeLabel(value)}</Tag>
       ),
     },
     { title: '单位', dataIndex: 'unit', key: 'unit', width: 120 },
@@ -352,7 +347,7 @@ export function PriceBooksPage() {
       >
         <Form form={itemForm} layout="vertical" style={{ marginTop: 16 }}>
           <Form.Item name="resource_type" label="资源类型" rules={[{ required: true }]}>
-            <Select options={RESOURCE_TYPES} placeholder="选择可计价资源" />
+            <Select options={RESOURCE_TYPE_OPTIONS} placeholder="选择可计价资源" />
           </Form.Item>
           <Form.Item name="unit" label="单位" rules={[{ required: true }]}>
             <Input placeholder="core_hour" />

@@ -50,9 +50,7 @@ def get_project_quota(
     """
     if ProjectRepository(session).get(ctx.tenant_id, project_id) is None:
         raise NotFoundError("项目不存在")
-    usage = get_project_quota_usage(
-        session, tenant_id=ctx.tenant_id, project_id=project_id
-    )
+    usage = get_project_quota_usage(session, tenant_id=ctx.tenant_id, project_id=project_id)
     return QuotaResponse.from_usage(usage)
 
 
@@ -103,9 +101,7 @@ def set_project_quota(
     )
     session.commit()
 
-    usage = get_project_quota_usage(
-        session, tenant_id=ctx.tenant_id, project_id=project_id
-    )
+    usage = get_project_quota_usage(session, tenant_id=ctx.tenant_id, project_id=project_id)
     return QuotaResponse.from_usage(usage)
 
 

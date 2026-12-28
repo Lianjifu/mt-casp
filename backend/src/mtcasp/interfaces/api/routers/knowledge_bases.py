@@ -460,9 +460,7 @@ def list_document_chunks(
     """
     _require_base(session, ctx.tenant_id, knowledge_base_id)
     documents = KnowledgeDocumentRepository(session)
-    document = documents.get(
-        knowledge_base_id=knowledge_base_id, document_id=document_id
-    )
+    document = documents.get(knowledge_base_id=knowledge_base_id, document_id=document_id)
     if document is None:
         raise NotFoundError("文档不存在")
     chunks = KnowledgeChunkRepository(session).list_for_document(document_id=document_id)

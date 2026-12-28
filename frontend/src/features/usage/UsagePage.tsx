@@ -37,6 +37,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadMore } from '@/components/common/LoadMore'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
+import { resourceTypeLabel } from '@/constants/resources'
 
 type RangeKey = 'today' | 'week' | 'month' | 'custom'
 
@@ -166,6 +167,22 @@ export function UsagePage() {
 
   const costLines = useMemo(() => cost.data?.lines ?? [], [cost.data])
 
+  /**
+   * 成本构成饼图的数据——**按资源类型合并**。
+   *
+   * 后端逐条用量给成本明细，一百条用量就是一百行；直接喂饼图会画出一百个
+   * 同名扇区，图例糊成一片。合并后才是"成本花在哪几类资源上"。
+   */
+  const costByResource = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const line of costLines) {
+      totals.set(line.resource_type, (totals.get(line.resource_type) ?? 0) + line.amount)
+    }
+    return [...totals.entries()]
+      .map(([name, value]) => ({ name: resourceTypeLabel(name), value }))
+      .sort((a, b) => b.value - a.value)
+  }, [costLines])
+
   async function handleExport() {
     try {
       const blob = await exportUsage({
@@ -233,7 +250,12 @@ export function UsagePage() {
   ]
 
   const costColumns: ColumnsType<(typeof costLines)[number]> = [
-    { title: '资源类型', dataIndex: 'resource_type', key: 'resource_type' },
+    {
+      title: '资源类型',
+      dataIndex: 'resource_type',
+      key: 'resource_type',
+      render: (value: string) => resourceTypeLabel(value),
+    },
     {
       title: '数量',
       dataIndex: 'quantity',
@@ -394,10 +416,7 @@ export function UsagePage() {
                       type: 'pie',
                       radius: ['42%', '68%'],
                       center: ['50%', '45%'],
-                      data: costLines.map((line) => ({
-                        name: line.resource_type,
-                        value: line.amount,
-                      })),
+                      data: costByResource,
                     },
                   ],
                 }}

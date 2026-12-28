@@ -116,9 +116,7 @@ def _collect_members(session: Session, tenant_id: uuid.UUID) -> list[PermissionM
 
     group_names = {
         group.id: group.name
-        for group in GroupRepository(session).list_page(
-            tenant_id=tenant_id, after=None, limit=1000
-        )
+        for group in GroupRepository(session).list_page(tenant_id=tenant_id, after=None, limit=1000)
     }
     project_names = {
         project.id: project.name

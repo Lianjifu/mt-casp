@@ -137,9 +137,7 @@ def list_batches(
     )
     # **读的时候刷新活跃批次**——分片跑完了，批次的状态与计数不能还停在原地
     active = [
-        batch
-        for batch in batches
-        if batch.status in (BatchStatus.CREATING, BatchStatus.RUNNING)
+        batch for batch in batches if batch.status in (BatchStatus.CREATING, BatchStatus.RUNNING)
     ]
     if active:
         refreshed = {batch.id: batch for batch in refresh_batches(session, batches=active)}

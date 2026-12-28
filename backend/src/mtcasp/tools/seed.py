@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 import uuid
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -168,8 +169,12 @@ def _seed(
         if user.id not in existing:
             projects.add_member(project_id=project.id, user_id=user.id, role=project_role)
 
+    demo_template_id = None
+    demo_version_id = None
     if example_software:
-        _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
+        demo_template_id, demo_version_id = _seed_example_software(
+            session, tenant_id=tenant.id, solver_path=solver_path
+        )
         _seed_simulation_software(
             session,
             solver_path=solver_path,
@@ -186,6 +191,17 @@ def _seed(
             project_id=project.id,
             created_by=user.id,
         )
+        if demo_template_id is not None and demo_version_id is not None:
+            # **一个月的历史用量**——没有它，用量页与成本页全是 0，
+            # 看不出平台在算什么。
+            _seed_demo_usage_history(
+                session,
+                tenant_id=tenant.id,
+                project_id=project.id,
+                user_id=user.id,
+                template_id=demo_template_id,
+                application_version_id=demo_version_id,
+            )
 
     print(
         f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
@@ -420,6 +436,17 @@ _SIMULATION_SOFTWARE: tuple[tuple[str, str, str, str, str, str, str, str, dict[s
 )
 
 
+#: 演示集群上"装了什么"。
+#:
+#: **调度器据此判断软件版本能不能派到这个集群**——快照里没有的模块名
+#: 一律判 ``SOFTWARE_UNAVAILABLE``，作业会一直退避重试，永远派不出去。
+#: 目录里摆着 VASP 却没在集群上装，演示就成了摆设。
+DEMO_CLUSTER_MODULES: tuple[str, ...] = (
+    "demo/1.0.0",
+    *sorted({item[6] for item in _SIMULATION_SOFTWARE}),
+)
+
+
 def _seed_simulation_software(
     session: Session,
     *,
@@ -439,9 +466,17 @@ def _seed_simulation_software(
     templates = TemplateRepository(session)
     grants = SoftwareGrantRepository(session)
 
-    for slug, name, category, vendor, license_type, version, module, template_name, properties in (
-        _SIMULATION_SOFTWARE
-    ):
+    for (
+        slug,
+        name,
+        category,
+        vendor,
+        license_type,
+        version,
+        module,
+        template_name,
+        properties,
+    ) in _SIMULATION_SOFTWARE:
         application = applications.get_by_slug(None, slug)
         if application is None:
             application = applications.create(
@@ -479,9 +514,7 @@ def _seed_simulation_software(
                 parser_key="demo",
             )
 
-        existing = templates.find_by_name(
-            application_version_id=app_version.id, name=template_name
-        )
+        existing = templates.find_by_name(application_version_id=app_version.id, name=template_name)
         if existing is None:
             templates.publish(
                 application_version_id=app_version.id,
@@ -506,11 +539,15 @@ def _seed_simulation_software(
             )
 
 
-def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_path: str) -> None:
+def _seed_example_software(
+    session: Session, *, tenant_id: uuid.UUID, solver_path: str
+) -> tuple[uuid.UUID, uuid.UUID]:
     """建一个示例软件与模板（幂等）。
 
     **不塞进迁移**——迁移只管结构，演示数据由显式命令生成，
     避免生产库被误种。
+
+    返回 ``(模板 ID, 应用版本 ID)``——历史用量要挂在上面。
     """
     applications = ApplicationRepository(session)
     application = applications.get_by_slug(tenant_id, "demo-calc")
@@ -545,7 +582,7 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_pat
     # **模板发布后不可原地改**——历史任务引用的模板必须保持原样。
     # 求解器路径变了就发一个新版本，而不是偷偷改旧的。
     if existing is None or list(existing.spec.get("entry_arguments") or []) != [solver_path]:
-        templates.publish(
+        existing = templates.publish(
             application_version_id=version.id,
             name="示例计算",
             spec={
@@ -563,6 +600,159 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_pat
             resource_policy={"cpu_cores": {"min": 1, "max": 16}},
             tenant_id=tenant_id,
         )
+    return existing.id, version.id
+
+
+#: 演示历史用量的作业画像：名称、CPU 核数、内存 MB、时长（小时）、是否成功。
+#:
+#: **时长按真实量级给**——几十分钟到几小时，
+#: 演示页上的核时与成本才有可看的数字。
+_DEMO_USAGE_PROFILES: tuple[tuple[str, int, int, float, bool], ...] = (
+    ("结构优化", 8, 32768, 3.5, True),
+    ("静态自洽", 8, 32768, 1.2, True),
+    ("能带计算", 16, 65536, 6.0, True),
+    ("声子计算", 16, 65536, 4.2, True),
+    ("能量扫描", 4, 16384, 0.8, True),
+    ("力常数拟合", 12, 49152, 2.4, True),
+    ("分子动力学", 32, 131072, 12.0, True),
+    ("稠密相变", 24, 98304, 5.5, True),
+    ("缺陷形成能", 8, 32768, 2.1, True),
+    ("表面能计算", 12, 49152, 3.0, False),
+    ("磁性计算", 16, 65536, 4.5, True),
+    ("弛豫优化", 4, 16384, 0.6, True),
+)
+
+
+def _seed_demo_usage_history(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    template_id: uuid.UUID,
+    application_version_id: uuid.UUID,
+    days: int = 30,
+) -> None:
+    """造一个月的历史用量（幂等）。
+
+    **演示环境没有一个月以前的真实作业**——用量页与成本页会全是 0，
+    看不出平台在算什么。这里按真实口径造：
+    作业 → 尝试 → 调度器记账，走的就是生产那条路（``record_attempt_usage``）。
+
+    **不塞进迁移**——迁移只管结构，演示数据由显式命令生成。
+    """
+    from sqlalchemy import select
+
+    from mtcasp.application.usage_service import StepUsage, record_attempt_usage
+    from mtcasp.infrastructure.db.job_repositories import JobRepository
+    from mtcasp.infrastructure.db.models import Job as JobModel
+    from mtcasp.infrastructure.db.usage_repositories import PriceBookRepository
+
+    jobs_repo = JobRepository(session)
+
+    # **幂等**——按幂等键前缀判断，造过就不再造
+    existing = session.execute(
+        select(JobModel.id).where(JobModel.idempotency_key.like("demo-history-%")).limit(1)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return
+
+    # ---- 价簿：没有生效价簿，成本页算不出钱 ----
+    price_repo = PriceBookRepository(session)
+    book = None
+    for candidate in price_repo.list_all():
+        if candidate.scope_type == "GLOBAL" and candidate.status == "ACTIVE":
+            book = candidate
+            break
+    if book is None:
+        book = price_repo.create(
+            scope_type="GLOBAL",
+            name="演示标准价",
+            effective_from=date.today() - timedelta(days=days),
+            currency="CNY",
+        )
+        price_repo.add_item(
+            price_book_id=book.id,
+            resource_type="CPU_CORE_HOUR",
+            unit="核·小时",
+            unit_price=1.2,
+        )
+        price_repo.add_item(
+            price_book_id=book.id,
+            resource_type="GPU_HOUR",
+            unit="卡·小时",
+            unit_price=8.0,
+        )
+        price_repo.add_item(
+            price_book_id=book.id,
+            resource_type="MEM_GB_HOUR",
+            unit="GB·小时",
+            unit_price=0.15,
+        )
+        price_repo.add_item(
+            price_book_id=book.id,
+            resource_type="STORAGE_GB_MONTH",
+            unit="GB·月",
+            unit_price=20.0,
+        )
+        price_repo.activate(book.id)
+
+    # ---- 历史作业与用量 ----
+    now = datetime.now(UTC)
+    total = days * 2
+    for index in range(total):
+        name, cpu_cores, mem_mb, hours, succeeded = _DEMO_USAGE_PROFILES[
+            index % len(_DEMO_USAGE_PROFILES)
+        ]
+        # 往回铺：一天两条，最后一条落在今天
+        started = now - timedelta(
+            days=total // 2 - index // 2,
+            hours=2 + (index % 6) * 3,
+            minutes=(index * 17) % 60,
+        )
+        duration_seconds = hours * 3600.0
+
+        job = jobs_repo.create(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            template_version_id=template_id,
+            application_version_id=application_version_id,
+            status="SUCCEEDED" if succeeded else "FAILED",
+            idempotency_key=f"demo-history-{index:04d}",
+            request_hash=f"demo-history-hash-{index:04d}",
+            submitter_id=user_id,
+            # **名字带序号**——同一批计算起几十个作业，
+            # 都叫"结构优化"的话列表里看着像出错了。
+            name=f"{name} #{index:02d}",
+            resource_request={"cpu_cores": cpu_cores, "mem_mb": mem_mb, "gpu_count": 0},
+            queued_at=started,
+            started_at=started,
+            finished_at=started + timedelta(seconds=duration_seconds),
+        )
+        attempt = jobs_repo.create_attempt(
+            job_id=job.id,
+            attempt_number=1,
+            status="SUCCEEDED" if succeeded else "FAILED",
+        )
+        record_attempt_usage(
+            session,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            job_id=job.id,
+            attempt_id=attempt.id,
+            steps=[
+                StepUsage(
+                    external_ref=f"demo-history-{index:04d}:0",
+                    cpu_cores=cpu_cores,
+                    gpu_count=0,
+                    mem_mb=mem_mb,
+                    duration_seconds=duration_seconds,
+                )
+            ],
+            attempt_status=attempt.status,
+            source="SLURM_SACCT",
+        )
+    session.commit()
 
 
 def main() -> None:
@@ -622,8 +812,6 @@ def main() -> None:
     sys.exit(0)
 
 
-
-
 #: 演示文件的内容类型。**按扩展名猜**——对象存储要记 MIME，
 #: 下载时浏览器才知道该怎么处理。
 _CONTENT_TYPES = {
@@ -658,9 +846,9 @@ def _seed_demo_files(
 
     files = ProjectFileRepository(session)
     # **已经建过就不再来一遍**——重复 seed 不该造出第二棵树
-    existing = {item.name for item in files.list_children(
-        tenant_id=tenant_id, project_id=project_id
-    )}
+    existing = {
+        item.name for item in files.list_children(tenant_id=tenant_id, project_id=project_id)
+    }
     if COMMON_DIR in existing:
         return
 

@@ -24,12 +24,25 @@ from typing import Any
 from mtcasp.tools.register_cluster import AdminSession, _as_list, login
 
 
+def _list_items(payload: Any) -> list[dict[str, Any]]:
+    """把列表响应统一成对象列表。
+
+    **分页端点返回 ``{"items": [...]}``，不分页的返回数组**——
+    两种都得摊平，否则查重永远查不到东西。
+    """
+    if isinstance(payload, dict):
+        items = payload.get("items")
+        if isinstance(items, list):
+            return [item for item in items if isinstance(item, dict)]
+    return _as_list(payload)
+
+
 def _pick_template(session: AdminSession) -> dict[str, Any] | None:
     """挑一个可用模板。
 
     **取第一个 active 的**——演示环境里 seed 出来的示例计算就是它。
     """
-    templates = _as_list(session.request("GET", "/api/v1/templates"))
+    templates = _list_items(session.request("GET", "/api/v1/templates"))
     active = [item for item in templates if item.get("is_active", True)]
     # **优先用演示模板**——软件目录里有一堆仿真软件，模板按名字排序，
     # 演示作业不该随机落到一个未授权的商业软件上
@@ -42,7 +55,7 @@ def _pick_template(session: AdminSession) -> dict[str, Any] | None:
 def _pick_project(session: AdminSession, slug: str | None) -> dict[str, Any] | None:
     """按标识取项目；不给标识就取第一个。"""
     payload = session.request("GET", "/api/v1/projects", {"limit": 100})
-    items = payload.get("items", []) if isinstance(payload, dict) else _as_list(payload)
+    items = _list_items(payload)
     for project in items:
         if slug and project.get("slug") == slug:
             return project
@@ -119,6 +132,148 @@ def submit_demo_jobs(
     return submitted
 
 
+#: 演示批次的分片数——**够看出是参数扫描，又不至于跑太久**。
+DEMO_BATCH_SHARDS = 12
+
+#: 演示批次的截断能扫描点（eV）。
+#:
+#: **按科学惯例铺开**——从收敛下限往上加，尾段加密，
+#: 看得出哪一档开始收敛。
+DEMO_BATCH_ENCUTS: tuple[int, ...] = (300, 350, 400, 450, 500, 520, 540, 560, 580, 600, 650, 700)
+
+
+def _pick_template_by_name(session: AdminSession, name: str) -> dict[str, Any] | None:
+    """按名字取模板——**没有就是没有**，不猜。
+
+    找不到时返回 ``None``，调用方跳过对应的演示内容：
+    目录里没有某个软件时，演示环境也不该硬造一个用不了的模板。
+    """
+    for template in _list_items(session.request("GET", "/api/v1/templates")):
+        if template.get("name") == name:
+            return template
+    return None
+
+
+def submit_demo_batch(
+    session: AdminSession,
+    *,
+    project_slug: str | None,
+) -> str | None:
+    """提交一个演示批次——一组截断能扫描的分片。
+
+    **幂等**——批次名固定，重复执行只会拿回原来那个批次。
+    """
+    project = _pick_project(session, project_slug)
+    if project is None:
+        print("[warn] 项目不存在，演示批次没提交", file=sys.stderr)
+        return None
+    template = _pick_template_by_name(session, "结构优化")
+    if template is None:
+        print("[warn] 没有「结构优化」模板，演示批次没提交", file=sys.stderr)
+        return None
+
+    name = "截断能收敛扫描"
+    for existing in _list_items(session.request("GET", "/api/v1/batches")):
+        if existing.get("name") == name:
+            print(f"演示批次已存在：{existing.get('id')}")
+            return str(existing.get("id"))
+
+    payload = {
+        "project_id": str(project["id"]),
+        "template_version_id": str(template["id"]),
+        "name": name,
+        # **每个分片一个截断能**——参数网格才是批次的意义所在
+        "param_set": [
+            {
+                "index": index,
+                "parameters": {"encut": encut, "ismear": 1, "kpoints": "8x8x8"},
+                "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
+            }
+            for index, encut in enumerate(DEMO_BATCH_ENCUTS[:DEMO_BATCH_SHARDS])
+        ],
+        "max_concurrency": 6,
+        "priority": 100,
+    }
+    try:
+        result = session.request("POST", "/api/v1/batches", payload)
+    except RuntimeError as exc:
+        print(f"[warn] 演示批次没提交上去：{exc}", file=sys.stderr)
+        return None
+    batch_id = str(result.get("id", ""))
+    print(f"已提交演示批次：{batch_id}")
+    return batch_id
+
+
+def submit_demo_workflow(
+    session: AdminSession,
+    *,
+    project_slug: str | None,
+) -> str | None:
+    """提交一个演示工作流——**上游产物接到下游输入**。
+
+    这一步是工作流的核心：第一步算完产出 ``result.txt``，
+    第二步把它当输入读进来。两步之间是产物在传，不是参数在抄。
+
+    **幂等**——工作流名固定，重复执行只拿回原来那个。
+    """
+    project = _pick_project(session, project_slug)
+    if project is None:
+        print("[warn] 项目不存在，演示工作流没提交", file=sys.stderr)
+        return None
+    optimize = _pick_template_by_name(session, "结构优化")
+    scf = _pick_template_by_name(session, "静态自洽")
+    if optimize is None or scf is None:
+        print("[warn] 缺「结构优化」或「静态自洽」模板，演示工作流没提交", file=sys.stderr)
+        return None
+
+    name = "结构优化到静态自洽"
+    for existing in _list_items(session.request("GET", "/api/v1/workflows")):
+        if existing.get("name") == name:
+            print(f"演示工作流已存在：{existing.get('id')}")
+            return str(existing.get("id"))
+
+    # **标注成 dict[str, object]**——嵌套的步骤列表推成
+    # ``dict[str, Collection[str]]``，传不进只收 object 的请求体。
+    payload: dict[str, object] = {
+        "project_id": str(project["id"]),
+        "name": name,
+        "definition": {
+            "version": 1,
+            "steps": [
+                {
+                    "index": 0,
+                    "name": "结构优化",
+                    "template_version_id": str(optimize["id"]),
+                    "parameters": {"encut": 400, "ismear": 1, "kpoints": "8x8x8"},
+                    "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
+                    "depends_on": [],
+                    "inputs": [],
+                },
+                {
+                    "index": 1,
+                    "name": "静态自洽",
+                    "template_version_id": str(scf["id"]),
+                    "parameters": {"encut": 400, "kpoints": "8x8x8"},
+                    "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
+                    "depends_on": [0],
+                    # **上游产物接到下游输入**——按文件名取，不按下标
+                    "inputs": [
+                        {"role": "input", "from_step": 0, "artifact_filename": "result.txt"}
+                    ],
+                },
+            ],
+        },
+    }
+    try:
+        result = session.request("POST", "/api/v1/workflows", payload)
+    except RuntimeError as exc:
+        print(f"[warn] 演示工作流没提交上去：{exc}", file=sys.stderr)
+        return None
+    run_id = str(result.get("id", ""))
+    print(f"已提交演示工作流：{run_id}")
+    return run_id
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="提交演示任务")
     parser.add_argument("--platform-url", default="http://localhost:8020")
@@ -126,6 +281,16 @@ def main() -> None:
     parser.add_argument("--password", required=True)
     parser.add_argument("--project-slug", default=None)
     parser.add_argument("--count", type=int, default=2)
+    parser.add_argument(
+        "--no-batch",
+        action="store_true",
+        help="不提交演示批次（批量计算页保持空）",
+    )
+    parser.add_argument(
+        "--no-workflow",
+        action="store_true",
+        help="不提交演示工作流（工作流页保持空）",
+    )
     args = parser.parse_args()
 
     session = login(
@@ -142,6 +307,12 @@ def main() -> None:
         print(f"已提交 {len(submitted)} 个演示任务：{', '.join(submitted)}")
     else:
         print("没有提交演示任务")
+
+    # **批次与工作流也造一份**——这两页空着看不出平台在做什么
+    if not args.no_batch:
+        submit_demo_batch(session, project_slug=args.project_slug)
+    if not args.no_workflow:
+        submit_demo_workflow(session, project_slug=args.project_slug)
 
 
 if __name__ == "__main__":
