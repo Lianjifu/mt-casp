@@ -30,10 +30,13 @@ def _pick_template(session: AdminSession) -> dict[str, Any] | None:
     **取第一个 active 的**——演示环境里 seed 出来的示例计算就是它。
     """
     templates = _as_list(session.request("GET", "/api/v1/templates"))
-    for template in templates:
-        if template.get("is_active", True):
+    active = [item for item in templates if item.get("is_active", True)]
+    # **优先用演示模板**——软件目录里有一堆仿真软件，模板按名字排序，
+    # 演示作业不该随机落到一个未授权的商业软件上
+    for template in active:
+        if template.get("name") == "示例计算":
             return template
-    return None
+    return active[0] if active else None
 
 
 def _pick_project(session: AdminSession, slug: str | None) -> dict[str, Any] | None:

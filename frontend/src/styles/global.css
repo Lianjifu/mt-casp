@@ -1488,3 +1488,260 @@ body {
     width: 100%;
   }
 }
+
+/* ---- 软件目录 ----
+ *
+ * **卡片墙而不是表格**——软件目录是"挑一个软件来跑"，
+ * 表格里那几列数字（版本数、模板数）不如卡上的标签直观。
+ *
+ * **分类分块**——先按物理分类切开（电子结构 / 分子动力学 / …），
+ * 每个分类一块，用户按学科找软件而不是按字母。
+ *
+ * **封面用分类色**——一个分类一套色，扫一眼就知道是哪个领域。
+ */
+.sw-section {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.sw-section__name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sw-section__count {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.sw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--sp-4);
+}
+
+.sw-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-raised);
+  transition: box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.sw-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.sw-card__cover {
+  position: relative;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3);
+}
+
+.sw-card__icon {
+  font-size: 28px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.sw-card__license {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+}
+
+.sw-card__license .ant-tag {
+  margin-inline-end: 0;
+  backdrop-filter: blur(2px);
+}
+
+.sw-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  flex: 1;
+}
+
+.sw-card__name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sw-card__name:hover {
+  color: var(--brand-600);
+}
+
+.sw-card__vendor {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sw-card__note {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.sw-card__templates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 24px;
+}
+
+.sw-card__templates .ant-tag {
+  margin-inline-end: 0;
+}
+
+.sw-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: auto;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ---- 软件详情 ----
+ *
+ * **顶部一个封面块**——分类色 + 图标 + 厂商与许可，
+ * 一眼就知道这个软件是什么领域的、能不能用。
+ */
+.sw-hero {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.sw-hero__cover {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+  color: rgba(255, 255, 255, 0.92);
+  flex-shrink: 0;
+}
+
+.sw-hero__main {
+  min-width: 0;
+}
+
+.sw-hero__name {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sw-hero__meta {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+/* ---- 模板卡片 ----
+ *
+ * **一个模板 = 一种用法**——名字、参数、入口、核数范围摆在一张卡上，
+ * 比一行表格更容易比。
+ */
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--sp-3);
+}
+
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.tpl-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.tpl-card__name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tpl-card__meta {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.tpl-card__tags {
+  display: flex;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+
+.tpl-card__tags .ant-tag {
+  margin-inline-end: 0;
+}
+
+.tpl-card__params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  min-height: 24px;
+}
+
+.tpl-card__param {
+  margin-inline-end: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-xs);
+}
+
+.tpl-card__entry {
+  display: flex;
+  gap: var(--sp-1);
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.tpl-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: auto;
+  padding-top: var(--sp-2);
+}

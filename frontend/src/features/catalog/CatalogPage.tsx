@@ -1,6 +1,12 @@
 /**
  * 软件目录。
  *
+ * **用卡片，不用表格**——软件目录是"挑一个软件来跑"，
+ * 表格那几列（版本数、模板数）不如一张卡上的标签直观。
+ *
+ * **按物理分类分组**——平台服务的是科学计算，
+ * 用户先想的是"我要做电子结构还是分子动力学"，不是"我要找哪个软件"。
+ *
  * **未授权的软件显式标注**——商业软件没授权时不能让用户以为可以提交，
  * 也不能只靠颜色区分。
  *
@@ -11,38 +17,20 @@
 
 import { SearchOutlined } from '@ant-design/icons'
 import { useQueries } from '@tanstack/react-query'
-import {
-  Button,
-  Card,
-  Col,
-  Input,
-  Row,
-  Segmented,
-  Select,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd'
-import type { ColumnsType } from 'antd/es/table'
+import { Button, Card, Input, Select, Space, Tag, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import {
-  fetchApplicationVersions,
-  useApplications,
-  useTemplates,
-} from '@/api/catalog'
+import { fetchApplicationVersions, useApplications, useTemplates } from '@/api/catalog'
 import { queryKeys } from '@/api/common'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
-
-type ViewMode = 'grid' | 'table'
+import { categoryStyle, compareCategory, licenseTypeLabel } from './catalogMeta'
 
 /** 授权状态的展示色——不能只靠颜色区分，所以每处都带文字。 */
 function licenseTag(licensed: boolean) {
-  return licensed ? <Tag color="green">已授权</Tag> : <Tag color="orange">未授权</Tag>
+  return licensed ? <Tag color="success">已授权</Tag> : <Tag color="warning">未授权</Tag>
 }
 
 export function CatalogPage() {
@@ -51,13 +39,14 @@ export function CatalogPage() {
   const [keyword, setKeyword] = useState('')
   const [category, setCategory] = useState<string | undefined>()
   const [licensedOnly, setLicensedOnly] = useState<string | undefined>()
-  const [view, setView] = useState<ViewMode>('grid')
 
   const all = useMemo(() => applications.data ?? [], [applications.data])
 
   const categories = useMemo(() => {
     const set = new Set(all.map((item) => item.category))
-    return [...set].map((value) => ({ value, label: value }))
+    return [...set]
+      .sort(compareCategory)
+      .map((value) => ({ value, label: value }))
   }, [all])
 
   /** 先按分类与授权状态筛，再按关键字筛——分类是后端字段，先筛能少查。 */
@@ -112,6 +101,21 @@ export function CatalogPage() {
     return map
   }, [filtered, versionQueries])
 
+  /** 每个软件的模板——卡上要列出"能拿它做什么"。 */
+  const templatesByApp = useMemo(() => {
+    const map = new Map<string, typeof templates>()
+    for (const template of templates) {
+      const owner = versionOwner.get(template.application_version_id)
+      if (!owner) {
+        continue
+      }
+      const list = map.get(owner) ?? []
+      list.push(template)
+      map.set(owner, list)
+    }
+    return map
+  }, [templates, versionOwner])
+
   const counts = useMemo(() => {
     const versions = new Map<string, number>()
     const templateCount = new Map<string, number>()
@@ -158,76 +162,13 @@ export function CatalogPage() {
       list.push(item)
       map.set(item.category, list)
     }
-    return [...map.entries()]
+    return [...map.entries()].sort((a, b) => compareCategory(a[0], b[0]))
   }, [filtered])
-
-  const columns: ColumnsType<(typeof filtered)[number]> = [
-    {
-      title: '软件',
-      dataIndex: 'name',
-      key: 'name',
-      render: (value: string, record) => (
-        <a onClick={() => navigate(`/catalog/applications/${record.id}`)}>{value}</a>
-      ),
-    },
-    {
-      title: '标识',
-      dataIndex: 'slug',
-      key: 'slug',
-      width: 160,
-      render: (value: string) => <Tag>{value}</Tag>,
-    },
-    {
-      title: '分类',
-      dataIndex: 'category',
-      key: 'category',
-      width: 140,
-    },
-    {
-      title: '厂商',
-      dataIndex: 'vendor',
-      key: 'vendor',
-      width: 140,
-      render: (value: string | null) => value ?? '—',
-    },
-    {
-      title: '版本数',
-      key: 'versions',
-      width: 90,
-      align: 'right',
-      render: (_, record) => <span className="tabular">{counts.versions.get(record.id) ?? 0}</span>,
-    },
-    {
-      title: '模板数',
-      key: 'templates',
-      width: 90,
-      align: 'right',
-      render: (_, record) => (
-        <span className="tabular">{counts.templateCount.get(record.id) ?? 0}</span>
-      ),
-    },
-    {
-      title: '授权',
-      key: 'license',
-      width: 100,
-      render: (_, record) => licenseTag(record.licensed),
-    },
-  ]
 
   return (
     <Page
       title="软件管理"
-      description="平台已纳管的软件与版本；未授权的商业软件会标注出来。"
-      actions={
-        <Segmented
-          value={view}
-          onChange={(value) => setView(value as ViewMode)}
-          options={[
-            { value: 'grid', label: '卡片' },
-            { value: 'table', label: '表格' },
-          ]}
-        />
-      }
+      description="平台已纳管的仿真软件与版本；未授权的商业软件会标注出来。"
       filters={
         <>
           <Input
@@ -265,31 +206,26 @@ export function CatalogPage() {
         </>
       }
     >
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={12} lg={6}>
-          <StatCard title="软件" value={stats.total} suffix="个" />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard title="已授权" value={stats.licensed} suffix="个" />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard
-            title="未授权"
-            value={stats.unlicensed}
-            suffix="个"
-            valueStyle={
-              stats.unlicensed > 0 ? { color: 'var(--warning)' } : undefined
-            }
-          />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard
-            title="可见版本 / 模板"
-            value={`${stats.versionTotal} / ${stats.templateTotal}`}
-            hint="当前筛选范围内"
-          />
-        </Col>
-      </Row>
+      <div className="job-stats">
+        <StatCard title="软件" value={stats.total} suffix="个" hint="目录里的全部软件" />
+        <StatCard
+          title="已授权"
+          value={stats.licensed}
+          suffix="个"
+          valueStyle={stats.licensed > 0 ? { color: 'var(--success)' } : undefined}
+        />
+        <StatCard
+          title="未授权"
+          value={stats.unlicensed}
+          suffix="个"
+          valueStyle={stats.unlicensed > 0 ? { color: 'var(--warning)' } : undefined}
+        />
+        <StatCard
+          title="可见版本 / 模板"
+          value={`${stats.versionTotal} / ${stats.templateTotal}`}
+          hint="当前筛选范围内"
+        />
+      </div>
 
       {applications.isLoading ? (
         <Card loading />
@@ -301,56 +237,86 @@ export function CatalogPage() {
             description={hasFilter ? undefined : '软件目录是空的'}
           />
         </Card>
-      ) : view === 'table' ? (
-        <Card size="small" className="app-card">
-          <Table
-            rowKey="id"
-            size="small"
-            loading={applications.isLoading}
-            columns={columns}
-            dataSource={filtered}
-            pagination={false}
-          />
-        </Card>
       ) : (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {grouped.map(([groupName, items]) => (
             <div key={groupName}>
-              <div className="section-label" style={{ marginBottom: 8 }}>
-                {groupName}
+              <div className="sw-section">
+                <span className="sw-section__name">{groupName}</span>
+                <span className="sw-section__count">{items.length} 个软件</span>
               </div>
-              <Row gutter={[16, 16]}>
-                {items.map((application) => (
-                  <Col key={application.id} xs={24} sm={12} lg={8} xl={6}>
-                    <Card
-                      size="small"
-                      hoverable
-                      className="app-card"
-                      onClick={() => navigate(`/catalog/applications/${application.id}`)}
-                      style={{ opacity: application.licensed ? 1 : 0.85 }}
-                    >
-                      <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                        <Space size={6} wrap>
-                          <Typography.Text strong>{application.name}</Typography.Text>
-                          {licenseTag(application.licensed)}
-                        </Space>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {application.vendor ?? '—'} · {application.license_type}
-                        </Typography.Text>
+              <div className="sw-grid">
+                {items.map((application) => {
+                  const appTemplates = templatesByApp.get(application.id) ?? []
+                  const usable = appTemplates.find((template) => template.is_active)
+                  const style = categoryStyle(application.category)
+                  return (
+                    <div key={application.id} className="sw-card">
+                      <div className="sw-card__cover" style={{ background: style.color }}>
+                        <span className="sw-card__icon">{style.icon}</span>
+                        <span className="sw-card__license">{licenseTag(application.licensed)}</span>
+                      </div>
+                      <div className="sw-card__body">
+                        <div
+                          className="sw-card__name"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => navigate(`/catalog/applications/${application.id}`)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              navigate(`/catalog/applications/${application.id}`)
+                            }
+                          }}
+                        >
+                          {application.name}
+                        </div>
+                        <div className="sw-card__vendor">
+                          {application.vendor ?? '—'} · {licenseTypeLabel(application.license_type)}
+                        </div>
                         {application.license_note ? (
-                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                            {application.license_note}
-                          </Typography.Text>
+                          <div className="sw-card__note">{application.license_note}</div>
                         ) : null}
-                        <Space size={6}>
-                          <Tag>{counts.versions.get(application.id) ?? 0} 个版本</Tag>
-                          <Tag>{counts.templateCount.get(application.id) ?? 0} 个模板</Tag>
-                        </Space>
-                      </Space>
-                    </Card>
-                  </Col>
-                ))}
-              </Row>
+                        <div className="sw-card__templates">
+                          {appTemplates.length === 0 ? (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              还没有发布模板
+                            </Typography.Text>
+                          ) : (
+                            appTemplates
+                              .slice(0, 3)
+                              .map((template) => (
+                                <Tag key={template.id} color={template.is_active ? undefined : 'default'}>
+                                  {template.name}
+                                </Tag>
+                              ))
+                          )}
+                          {appTemplates.length > 3 ? (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              +{appTemplates.length - 3}
+                            </Typography.Text>
+                          ) : null}
+                        </div>
+                        <div className="sw-card__footer">
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            {counts.versions.get(application.id) ?? 0} 个版本 ·{' '}
+                            {counts.templateCount.get(application.id) ?? 0} 个模板
+                          </Typography.Text>
+                          <Button
+                            size="small"
+                            type="primary"
+                            disabled={!usable || !application.licensed}
+                            onClick={() =>
+                              usable && navigate(`/jobs/new?templateVersionId=${usable.id}`)
+                            }
+                          >
+                            新建作业
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           ))}
         </Space>

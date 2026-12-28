@@ -15,6 +15,7 @@ import argparse
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -168,6 +169,7 @@ def _seed(
 
     if example_software:
         _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
+        _seed_simulation_software(session, solver_path=solver_path)
 
     _seed_demo_knowledge_base(session, tenant_id=tenant.id, created_by=user.id)
 
@@ -262,6 +264,222 @@ def _seed_demo_knowledge_base(
     documents.set_chunk_count(document_id=document.id, chunk_count=len(chunks))
 
 
+#: 演示环境的输出规格。
+#:
+#: **没配规则只能判出 UNKNOWN**——五层成功判定里的第三层过不去，
+#: 作业不算成功。所有演示软件共用这一份。
+_DEMO_OUTPUT_SPEC: dict[str, Any] = {
+    "artifacts": ["result.txt"],
+    "rules": {
+        "required": ["energy_per_atom"],
+        "rules": [
+            {
+                "metric": "energy_per_atom",
+                "op": "<",
+                "value": 0.0,
+                "unit": "eV",
+            },
+        ],
+    },
+}
+
+#: 演示用的仿真软件目录。
+#:
+#: **平台是给科学计算用的**——软件目录里该是仿真软件，
+#: 而不是"示例计算软件"这种没法看的东西。
+#: 每个软件给一个版本与若干模板，模板的参数就是它的"用法"。
+#:
+#: ``(标识, 名称, 分类, 厂商, 许可类型, 版本, 模块名, 模板名, 参数定义)``
+#: 参数定义是 JSON Schema 的 ``properties``。
+_SIMULATION_SOFTWARE: tuple[tuple[str, str, str, str, str, str, str, str, dict[str, Any]], ...] = (
+    (
+        "vasp",
+        "VASP",
+        "电子结构",
+        "VASP Software GmbH",
+        "COMMERCIAL",
+        "6.4.0",
+        "vasp/6.4",
+        "结构优化",
+        {
+            "encut": {"type": "integer", "title": "截断能", "description": "平面波截断能（eV）"},
+            "ismear": {
+                "type": "integer",
+                "title": "展宽",
+                "description": "高斯展宽，0 表示固定占据",
+            },
+            "kpoints": {"type": "string", "title": "k 点网格", "description": "如 8x8x8"},
+        },
+    ),
+    (
+        "vasp",
+        "VASP",
+        "电子结构",
+        "VASP Software GmbH",
+        "COMMERCIAL",
+        "6.4.0",
+        "vasp/6.4",
+        "静态自洽",
+        {
+            "encut": {"type": "integer", "title": "截断能", "description": "平面波截断能（eV）"},
+            "kpoints": {"type": "string", "title": "k 点网格", "description": "如 6x6x6"},
+        },
+    ),
+    (
+        "quantum-espresso",
+        "Quantum ESPRESSO",
+        "电子结构",
+        "EUPRAXIS",
+        "OPEN_SOURCE",
+        "7.2",
+        "qe/7.2",
+        "自洽计算",
+        {
+            "ecut": {
+                "type": "number",
+                "title": "截断能",
+                "unit": "Ry",
+                "description": "波函数截断能",
+            },
+            "kpoints": {"type": "string", "title": "k 点网格", "description": "如 6 6 6 0 0 0"},
+        },
+    ),
+    (
+        "lammps",
+        "LAMMPS",
+        "分子动力学",
+        "Sandia National Laboratories",
+        "OPEN_SOURCE",
+        "20240821",
+        "lammps/2024",
+        "升温弛豫",
+        {
+            "steps": {"type": "integer", "title": "步数", "description": "积分步数"},
+            "temp": {"type": "number", "title": "初温", "unit": "K", "description": "初始温度"},
+        },
+    ),
+    (
+        "gromacs",
+        "GROMACS",
+        "分子动力学",
+        "GROMACS 开发组",
+        "OPEN_SOURCE",
+        "2024.2",
+        "gromacs/2024",
+        "能量最小化",
+        {
+            "steps": {"type": "integer", "title": "步数", "description": "最小化步数"},
+        },
+    ),
+    (
+        "openfoam",
+        "OpenFOAM",
+        "计算流体力学",
+        "OpenCFD Ltd",
+        "OPEN_SOURCE",
+        "12",
+        "openfoam/12",
+        "不可压流场",
+        {
+            "time_steps": {"type": "integer", "title": "时间步", "description": "离散步数"},
+            "mesh": {"type": "string", "title": "网格尺度", "description": "特征网格尺寸（m）"},
+        },
+    ),
+    (
+        "comsol",
+        "COMSOL Multiphysics",
+        "多物理场",
+        "COMSOL AB",
+        "COMMERCIAL",
+        "6.3",
+        "comsol/6.3",
+        "传热分析",
+        {
+            "steps": {"type": "integer", "title": "时间步", "description": "瞬态求解步数"},
+        },
+    ),
+    (
+        "abaqus",
+        "Abaqus",
+        "结构力学",
+        "Dassault Systèmes",
+        "COMMERCIAL",
+        "2024",
+        "abaqus/2024",
+        "静力分析",
+        {
+            "steps": {"type": "integer", "title": "增量步", "description": "载荷增量步数"},
+        },
+    ),
+)
+
+
+def _seed_simulation_software(session: Session, *, solver_path: str) -> None:
+    """建一批仿真软件与模板（幂等）。
+
+    **模板发布后不可原地改**——历史作业引用的模板必须保持原样，
+    所以这里只在模板不存在时发布。
+    """
+    applications = ApplicationRepository(session)
+    templates = TemplateRepository(session)
+
+    for slug, name, category, vendor, license_type, version, module, template_name, properties in (
+        _SIMULATION_SOFTWARE
+    ):
+        application = applications.get_by_slug(None, slug)
+        if application is None:
+            application = applications.create(
+                slug=slug,
+                name=name,
+                category=category,
+                vendor=vendor,
+                license_type=license_type,
+                license_note=None if license_type != "COMMERCIAL" else "商业软件，需要单独授权",
+            )
+
+        versions = applications.list_versions(application.id)
+        app_version = next((item for item in versions if item.version == version), None)
+        if app_version is None:
+            app_version = applications.publish_version(
+                application_id=application.id,
+                version=version,
+                module_name=module,
+                resource_bounds={
+                    "cpu_cores": {"min": 1, "max": 32},
+                    "mem_mb": {"min": 1024, "max": 65536},
+                },
+                input_schema={"type": "object", "properties": {}},
+                output_spec=_DEMO_OUTPUT_SPEC,
+                parser_key="demo",
+            )
+
+        existing = templates.find_by_name(
+            application_version_id=app_version.id, name=template_name
+        )
+        if existing is None:
+            templates.publish(
+                application_version_id=app_version.id,
+                name=template_name,
+                spec={
+                    "parameters": {
+                        "type": "object",
+                        "properties": properties,
+                        "additionalProperties": False,
+                    },
+                    "defaults": {
+                        key: definition.get("default")
+                        for key, definition in properties.items()
+                        if definition.get("default") is not None
+                    },
+                    # **演示环境统一指向演示求解器**——
+                    # 真实部署里这里要是软件自己的可执行入口
+                    "entry_arguments": [solver_path],
+                },
+                resource_policy={"cpu_cores": {"min": 1, "max": 16}},
+                tenant_id=None,
+            )
+
+
 def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_path: str) -> None:
     """建一个示例软件与模板（幂等）。
 
@@ -290,22 +508,7 @@ def _seed_example_software(session: Session, *, tenant_id: uuid.UUID, solver_pat
                 "required": ["input"],
                 "additionalProperties": False,
             },
-            output_spec={
-                "artifacts": ["result.txt"],
-                # 科学有效性规则——**没配规则只能判出 UNKNOWN**，
-                # 五层成功判定里的第三层过不去，任务不算成功
-                "rules": {
-                    "required": ["energy_per_atom"],
-                    "rules": [
-                        {
-                            "metric": "energy_per_atom",
-                            "op": "<",
-                            "value": 0.0,
-                            "unit": "eV",
-                        },
-                    ],
-                },
-            },
+            output_spec=_DEMO_OUTPUT_SPEC,
             # 解析器——**没配它任务跑完也判不出成功**，
             # 会被记成「软件版本未配置解析器」
             parser_key="demo",

@@ -4,6 +4,9 @@
  * **模板的参数 Schema 要能读懂**——JSON Schema 直接贴出来没人看得下去，
  * 这里拆成"参数名 / 类型 / 必填 / 说明"的表格，
  * 原始 Schema 仍然保留在抽屉里，供排查用。
+ *
+ * **模板用卡片列，不挤成一列表格**——一个软件下面通常有几种用法，
+ * 每种用法（模板）该有自己的名字、参数与资源范围，摆成卡片更好比。
  */
 
 import {
@@ -31,6 +34,7 @@ import {
 } from '@/api/catalog'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
+import { categoryStyle, licenseTypeLabel } from './catalogMeta'
 
 /** 参数 Schema 的一项。JSON Schema 的 properties 形状不固定，先窄化再渲染。 */
 interface ParamRow {
@@ -91,6 +95,32 @@ function parseEntryArguments(spec: Record<string, unknown> | undefined): string[
   return Array.isArray(args) ? args.map((item) => String(item)) : []
 }
 
+/**
+ * 资源边界——JSON 字符串没人爱看，
+ * 拆成"核 1~32 / 内存 1~64 GB"这样的句子。
+ */
+function formatResourceBounds(bounds: Record<string, unknown> | undefined): string {
+  if (!bounds || Object.keys(bounds).length === 0) {
+    return '—'
+  }
+  const parts: string[] = []
+  const cpu = bounds['cpu_cores']
+  if (isRecord(cpu)) {
+    parts.push(`核 ${cpu['min'] ?? '—'}~${cpu['max'] ?? '—'}`)
+  }
+  const mem = bounds['mem_mb']
+  if (isRecord(mem)) {
+    const min = Number(mem['min'] ?? 0)
+    const max = Number(mem['max'] ?? 0)
+    parts.push(`内存 ${min ? Math.round(min / 1024) : '—'}~${max ? Math.round(max / 1024) : '—'} GB`)
+  }
+  const gpu = bounds['gpu_count']
+  if (isRecord(gpu)) {
+    parts.push(`GPU ${gpu['min'] ?? '—'}~${gpu['max'] ?? '—'}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : JSON.stringify(bounds)
+}
+
 export function ApplicationDetailPage() {
   const { applicationId = '' } = useParams()
   const navigate = useNavigate()
@@ -127,16 +157,16 @@ export function ApplicationDetailPage() {
       title: '资源边界',
       dataIndex: 'resource_bounds',
       key: 'resource_bounds',
-      width: 160,
-      render: (value: Record<string, unknown> | undefined) =>
-        value && Object.keys(value).length > 0 ? JSON.stringify(value) : '—',
+      width: 220,
+      render: (value: Record<string, unknown> | undefined) => formatResourceBounds(value),
     },
     {
       title: '状态',
       dataIndex: 'is_active',
       key: 'is_active',
       width: 90,
-      render: (value: boolean) => (value ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>),
+      render: (value: boolean) =>
+        value ? <Tag color="success">启用</Tag> : <Tag color="default">停用</Tag>,
     },
   ]
 
@@ -144,6 +174,9 @@ export function ApplicationDetailPage() {
     setSchemaTarget(template)
     setSchemaOpen(true)
   }
+
+  const style = categoryStyle(application?.category)
+  const licensed = application?.licensed ?? false
 
   return (
     <Page
@@ -154,9 +187,30 @@ export function ApplicationDetailPage() {
           : '加载中…'
       }
       actions={
-        application && !application.licensed ? <Tag color="orange">当前租户未授权</Tag> : null
+        application ? (
+          licensed ? (
+            <Tag color="success">已授权</Tag>
+          ) : (
+            <Tag color="warning">当前租户未授权</Tag>
+          )
+        ) : null
       }
     >
+      {application ? (
+        <div className="sw-hero">
+          <div className="sw-hero__cover" style={{ background: style.color }}>
+            {style.icon}
+          </div>
+          <div className="sw-hero__main">
+            <div className="sw-hero__name">{application.name}</div>
+            <div className="sw-hero__meta">
+              {application.vendor ?? '—'} · {licenseTypeLabel(application.license_type)}
+              {application.license_note ? ` · ${application.license_note}` : ''}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} lg={6}>
           <StatCard title="版本" value={versionItems.length} suffix="个" />
@@ -168,11 +222,83 @@ export function ApplicationDetailPage() {
           <StatCard title="可用模板" value={activeTemplates.length} suffix="个" />
         </Col>
         <Col xs={12} lg={6}>
-          <StatCard title="许可类型" value={application?.license_type ?? '—'} />
+          <StatCard title="许可类型" value={licenseTypeLabel(application?.license_type)} />
         </Col>
       </Row>
 
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+        <Card title="可用模板" size="small" className="app-card">
+          {templateItems.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该软件还没有发布模板" />
+          ) : (
+            <div className="tpl-grid">
+              {templateItems.map((template) => {
+                const params = parseParameters(template.spec)
+                const entryArgs = parseEntryArguments(template.spec)
+                const cpuRange = parseCpuRange(template.resource_policy)
+                const disabled = !template.is_active || !licensed
+                return (
+                  <div key={template.id} className="tpl-card">
+                    <div className="tpl-card__head">
+                      <div>
+                        <div className="tpl-card__name">{template.name}</div>
+                        <div className="tpl-card__meta">
+                          v{template.version} · {params.length} 个参数 · 核数 {cpuRange}
+                        </div>
+                      </div>
+                      <div className="tpl-card__tags">
+                        {template.is_active ? (
+                          <Tag color="success">可用</Tag>
+                        ) : (
+                          <Tag color="default">已停用</Tag>
+                        )}
+                        {!licensed ? <Tag color="warning">未授权</Tag> : null}
+                      </div>
+                    </div>
+                    <div className="tpl-card__params">
+                      {params.length === 0 ? (
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          无参数
+                        </Typography.Text>
+                      ) : (
+                        params.map((param) => (
+                          <Tag key={param.name} className="tpl-card__param">
+                            {param.name}
+                            {param.required ? ' *' : ''}
+                          </Tag>
+                        ))
+                      )}
+                    </div>
+                    {entryArgs.length > 0 ? (
+                      <div className="tpl-card__entry">
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          入口参数：
+                        </Typography.Text>
+                        <Typography.Text style={{ fontSize: 12 }}>
+                          <code>{entryArgs.join(' ')}</code>
+                        </Typography.Text>
+                      </div>
+                    ) : null}
+                    <div className="tpl-card__actions">
+                      <Button size="small" onClick={() => openSchema(template)}>
+                        参数说明
+                      </Button>
+                      <Button
+                        type="primary"
+                        size="small"
+                        disabled={disabled}
+                        onClick={() => navigate(`/jobs/new?templateVersionId=${template.id}`)}
+                      >
+                        用此模板新建作业
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </Card>
+
         <Card title="版本" size="small" className="app-card">
           <Table
             size="small"
@@ -185,88 +311,20 @@ export function ApplicationDetailPage() {
           />
         </Card>
 
-        <Card title="可用模板" size="small" className="app-card">
-          {templateItems.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该软件还没有发布模板" />
-          ) : (
-            <Space direction="vertical" style={{ width: '100%' }}>
-              {templateItems.map((template) => {
-                const params = parseParameters(template.spec)
-                const entryArgs = parseEntryArguments(template.spec)
-                const cpuRange = parseCpuRange(template.resource_policy)
-                return (
-                  <div
-                    key={template.id}
-                    style={{
-                      padding: '12px 0',
-                      borderBottom: '1px solid var(--border-subtle)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 12,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <Space size={6} wrap>
-                        <Typography.Text strong>{template.name}</Typography.Text>
-                        <Tag>v{template.version}</Tag>
-                        {template.is_active ? null : <Tag>已停用</Tag>}
-                        <Tag>{params.length} 个参数</Tag>
-                        <Tag>核数 {cpuRange}</Tag>
-                      </Space>
-                      <Space>
-                        <Button size="small" onClick={() => openSchema(template)}>
-                          参数说明
-                        </Button>
-                        <Button
-                          type="primary"
-                          size="small"
-                          disabled={
-                            !template.is_active || (application ? !application.licensed : true)
-                          }
-                          onClick={() =>
-                            navigate(`/jobs/new?templateVersionId=${template.id}`)
-                          }
-                        >
-                          用此模板新建作业
-                        </Button>
-                      </Space>
-                    </div>
-                    {entryArgs.length > 0 ? (
-                      <div style={{ marginTop: 6 }}>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          入口参数：
-                        </Typography.Text>
-                        <Typography.Text style={{ fontSize: 12 }}>
-                          <code>{entryArgs.join(' ')}</code>
-                        </Typography.Text>
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })}
-            </Space>
-          )}
-        </Card>
-
         <Card size="small" title="许可" className="app-card">
           <Descriptions size="small" column={1}>
             <Descriptions.Item label="许可类型">
-              {application?.license_type ?? '—'}
+              {licenseTypeLabel(application?.license_type)}
             </Descriptions.Item>
             <Descriptions.Item label="许可说明">
               {application?.license_note ?? '—'}
             </Descriptions.Item>
             <Descriptions.Item label="当前租户授权">
               {application ? (
-                application.licensed ? (
-                  <Tag color="green">已授权</Tag>
+                licensed ? (
+                  <Tag color="success">已授权</Tag>
                 ) : (
-                  <Tag color="orange">未授权</Tag>
+                  <Tag color="warning">未授权</Tag>
                 )
               ) : (
                 '—'
@@ -305,7 +363,7 @@ export function ApplicationDetailPage() {
                       key: 'required',
                       width: 70,
                       render: (value: boolean) =>
-                        value ? <Tag color="orange">必填</Tag> : <Tag>可选</Tag>,
+                        value ? <Tag color="warning">必填</Tag> : <Tag>可选</Tag>,
                     },
                     {
                       title: '说明',
