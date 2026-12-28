@@ -17,6 +17,8 @@ export type UsageParams = {
   from?: string
   to?: string
   group_by?: UsageGroupBy
+  /** 是否拉取——前端开关，不是查询条件 */
+  enabled?: boolean
 }
 
 export type UsageRecordParams = {
@@ -30,7 +32,10 @@ export type UsageRecordParams = {
 }
 
 export function fetchUsage(params: UsageParams = {}) {
-  return api.get<UsageGroupResponse[]>('/api/v1/usage', { query: params })
+  // **``enabled`` 是前端开关，不是查询条件**——不能当成查询参数发给后端
+  const query = { ...params }
+  delete query.enabled
+  return api.get<UsageGroupResponse[]>('/api/v1/usage', { query })
 }
 
 export function fetchUsageRecords(params: UsageRecordParams = {}) {
@@ -38,8 +43,13 @@ export function fetchUsageRecords(params: UsageRecordParams = {}) {
 }
 
 /** 成本估算——按生效期匹配单价。 */
-export function fetchUsageCost(params: { project_id?: string; on_date?: string } = {}) {
-  return api.get<CostEstimateResponse>('/api/v1/usage/cost', { query: params })
+export function fetchUsageCost(
+  params: { project_id?: string; on_date?: string; enabled?: boolean } = {},
+) {
+  // **``enabled`` 是前端开关，不是查询条件**
+  const query = { ...params }
+  delete query.enabled
+  return api.get<CostEstimateResponse>('/api/v1/usage/cost', { query })
 }
 
 export async function exportUsage(params: UsageRecordParams = {}): Promise<Blob> {
@@ -55,6 +65,7 @@ export function useUsage(params: UsageParams = {}) {
     queryKey: queryKeys.usage(params),
     queryFn: () => fetchUsage(params),
     staleTime: 60_000,
+    enabled: params.enabled !== false,
   })
 }
 
@@ -66,10 +77,13 @@ export function useUsageRecords(params: UsageRecordParams = {}) {
   })
 }
 
-export function useUsageCost(params: { project_id?: string; on_date?: string } = {}) {
+export function useUsageCost(
+  params: { project_id?: string; on_date?: string; enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: queryKeys.usageCost(params),
     queryFn: () => fetchUsageCost(params),
     staleTime: 60_000,
+    enabled: params.enabled !== false,
   })
 }

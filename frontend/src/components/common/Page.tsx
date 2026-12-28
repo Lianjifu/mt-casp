@@ -67,7 +67,11 @@ export function PageHeaderBlock({
           </div>
         ) : null}
       </div>
-      {actions ? <div style={{ flexShrink: 0 }}>{actions}</div> : null}
+      {actions ? (
+        // **操作区要能换行**——窄屏上四五个按钮挤在一行会顶出屏幕，
+        // flexShrink: 0 只让它溢出，不让它换行
+        <div style={{ flexShrink: 0, maxWidth: '100%' }}>{actions}</div>
+      ) : null}
     </div>
   )
 }

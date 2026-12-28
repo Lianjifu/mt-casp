@@ -130,6 +130,23 @@ export function useRetryJob(jobId: string) {
   })
 }
 
+/**
+ * 重试任意作业——**作业 ID 由调用时给**。
+ *
+ * 工作台的"需要处理"列表一行一个作业，重试按钮要能指向不同的作业，
+ * 所以这里不能用绑定了 ID 的 ``useRetryJob``。
+ */
+export function useRetryAnyJob() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (jobId: string) => retryJob(jobId),
+    onSuccess: (_data, jobId) => {
+      void client.invalidateQueries({ queryKey: queryKeys.job(jobId) })
+      void client.invalidateQueries({ queryKey: queryKeys.jobs() })
+    },
+  })
+}
+
 export function useSubmitJob() {
   const client = useQueryClient()
   return useMutation({

@@ -82,6 +82,23 @@ export function execSession(sessionId: string, payload: { command: string; timeo
   return api.post<SessionExecResult>(`/api/v1/sessions/${sessionId}/exec`, payload)
 }
 
+export function useSessions(params: { cursor?: string; limit?: number; status?: string } = {}) {
+  return useQuery({
+    queryKey: queryKeys.sessions(params),
+    queryFn: () => fetchSessions(params),
+    staleTime: 5_000,
+    // **有会话在跑就常轮询**——节点到点会被回收，
+    // 页面不刷新就看不到状态变化
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const items = query.state.data?.items ?? []
+      return items.some((item) => item.status === 'RUNNING' || item.status === 'PENDING') ? 10_000 : false
+    },
+  })
+}
+
 export function useSession(sessionId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.session(sessionId ?? ''),

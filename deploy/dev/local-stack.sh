@@ -215,6 +215,15 @@ do_up() {
   export PATH="$FAKE_SLURM_BIN:$PATH"
   start_process executor "$PYTHON" -m mtcasp.cluster_executor
 
+  # **工作台得有东西可看**——空库打开只有一片"没有进行中的作业"，
+  # 看不出平台到底工作没工作
+  log "提交演示任务…"
+  "$PYTHON" -m mtcasp.tools.submit_demo_job \
+    --platform-url "http://localhost:$API_PORT" \
+    --email "$ADMIN_EMAIL" --password "$ADMIN_PASSWORD" \
+    --project-slug dft --count 2 \
+    || warn "演示任务没提交上去——不影响其余功能"
+
   if [[ -d "$REPO_ROOT/frontend/node_modules" ]]; then
     log "起前端…"
     # **三个流全部重定向**——否则后台的 pnpm 仍持有本脚本的 stdout 管道，

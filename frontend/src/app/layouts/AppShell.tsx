@@ -30,7 +30,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { logout as logoutRequest } from '@/api/auth'
@@ -59,6 +59,9 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
   const queryClient = useQueryClient()
   const collapsed = useUiStore((state) => state.siderCollapsed)
   const toggleSider = useUiStore((state) => state.toggleSider)
+  // 窄屏自动收起侧栏。**与用户手动折叠分开存**——
+  // 屏幕变窄不该改掉用户自己的偏好
+  const [narrow, setNarrow] = useState(false)
   const themeMode = useUiStore((state) => state.themeMode)
   const systemDark = useUiStore((state) => state.systemDark)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
@@ -166,9 +169,13 @@ export function AppShell({ title, menu, workspace, extra }: AppShellProps) {
       <Sider
         className="app-sider"
         collapsible
-        collapsed={collapsed}
+        collapsed={collapsed || narrow}
         trigger={null}
         width={228}
+        // **窄屏自动收起来**——侧栏固定 228px 的话，
+        // 手机上内容区只剩两百来像素，表格与统计卡全被挤成竖排
+        breakpoint="lg"
+        onBreakpoint={(broken) => setNarrow(broken)}
         style={{
           background: 'var(--surface-raised)',
           borderRight: '1px solid var(--border-subtle)',
