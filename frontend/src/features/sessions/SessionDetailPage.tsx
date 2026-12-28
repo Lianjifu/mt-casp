@@ -6,28 +6,45 @@
  *
  * **倒计时自己走**——时限到了平台会回收节点，
  * 页面上的秒数要跟着走，否则用户以为还能用。
+ *
+ * **命令执行与终端分两块输出**——它们是两件事：
+ * 命令执行是"跑一条、看结果"，终端是"连进去、一直待着"。
+ * 混在一个输出框里，用户分不清哪行是哪来的。
  */
 
-import { ArrowLeftOutlined, DisconnectOutlined, PlayCircleOutlined } from '@ant-design/icons'
-import { App, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd'
+import {
+  ArrowLeftOutlined,
+  DisconnectOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  PlayCircleOutlined,
+  StopOutlined,
+} from '@ant-design/icons'
+import {
+  App,
+  Button,
+  Card,
+  Col,
+  Input,
+  Popconfirm,
+  Row,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
-import { fetchSessionAccess, useExecSession, useSession } from '@/api/sessions'
+import {
+  fetchSessionAccess,
+  useExecSession,
+  useReleaseSession,
+  useSession,
+} from '@/api/sessions'
 import { Page } from '@/components/common/Page'
-import { StatCard } from '@/components/common/StatCard'
-
-const STATUS_META: Record<string, { label: string; color: string }> = {
-  PENDING: { label: '分配中', color: 'processing' },
-  RUNNING: { label: '运行中', color: 'green' },
-  EXPIRED: { label: '已过期', color: 'default' },
-  RELEASED: { label: '已释放', color: 'default' },
-  FAILED: { label: '分配失败', color: 'red' },
-}
-
-function statusMeta(status: string) {
-  return STATUS_META[status] ?? { label: status, color: 'default' }
-}
+import { StatusTag } from '@/components/common/StatusTag'
+import { useNow } from '@/hooks/useNow'
 
 interface TerminalFrame {
   type: 'output' | 'exit' | 'error'
@@ -43,20 +60,25 @@ export function SessionDetailPage() {
   const query = useSession(sessionId)
   const session = query.data
   const exec = useExecSession(sessionId)
+  const release = useReleaseSession()
 
-  const [now, setNow] = useState(() => Date.now())
-  const [access, setAccess] = useState<{ host: string; port: number; username: string; password: string } | null>(null)
+  // 倒计时：每秒推进一次
+  const now = useNow(1_000)
+
+  const [access, setAccess] = useState<{
+    host: string
+    port: number
+    username: string
+    password: string
+  } | null>(null)
+  const [revealPassword, setRevealPassword] = useState(false)
   const [command, setCommand] = useState('')
-  const [output, setOutput] = useState<string[]>([])
+  const [execOutput, setExecOutput] = useState<string[]>([])
+  const [terminalOutput, setTerminalOutput] = useState<string[]>([])
   const [terminalInput, setTerminalInput] = useState('')
   const [connected, setConnected] = useState(false)
   const socketRef = useRef<WebSocket | null>(null)
-
-  // 倒计时：每秒推进一次
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const terminalRef = useRef<HTMLDivElement | null>(null)
 
   // 离开页面要把连接断掉——不然终端进程会一直挂在后台
   useEffect(() => {
@@ -66,9 +88,18 @@ export function SessionDetailPage() {
     }
   }, [])
 
-  const remaining = session?.expires_at
-    ? Math.max(0, Math.round((new Date(session.expires_at).getTime() - now) / 1000))
-    : null
+  // 终端输出跟着走——**新行在下面，不自动滚就看不见**
+  useEffect(() => {
+    const node = terminalRef.current
+    if (node) {
+      node.scrollTop = node.scrollHeight
+    }
+  }, [terminalOutput])
+
+  const remaining =
+    session?.expires_at && session.status === 'RUNNING'
+      ? Math.max(0, Math.round((new Date(session.expires_at).getTime() - now) / 1000))
+      : null
 
   const loadAccess = useCallback(async () => {
     if (!sessionId) {
@@ -97,7 +128,7 @@ export function SessionDetailPage() {
     socketRef.current = socket
     socket.onopen = () => {
       setConnected(true)
-      setOutput((lines) => [...lines, '已连接到节点终端'])
+      setTerminalOutput((lines) => [...lines, '已连接到节点终端'])
     }
     socket.onmessage = (event) => {
       let frame: TerminalFrame
@@ -107,12 +138,12 @@ export function SessionDetailPage() {
         return
       }
       if (frame.type === 'output' && frame.data) {
-        setOutput((lines) => [...lines, frame.data as string])
+        setTerminalOutput((lines) => [...lines, frame.data as string])
       } else if (frame.type === 'exit') {
-        setOutput((lines) => [...lines, `节点进程已退出（${frame.code ?? 0}）`])
+        setTerminalOutput((lines) => [...lines, `节点进程已退出（${frame.code ?? 0}）`])
         setConnected(false)
       } else if (frame.type === 'error') {
-        setOutput((lines) => [...lines, `错误：${frame.message ?? '未知错误'}`])
+        setTerminalOutput((lines) => [...lines, `错误：${frame.message ?? '未知错误'}`])
         setConnected(false)
       }
     }
@@ -121,7 +152,7 @@ export function SessionDetailPage() {
     }
     socket.onerror = () => {
       setConnected(false)
-      setOutput((lines) => [...lines, '连接中断'])
+      setTerminalOutput((lines) => [...lines, '连接中断'])
     }
   }
 
@@ -142,93 +173,182 @@ export function SessionDetailPage() {
     }
     try {
       const result = await exec.mutateAsync({ command })
-      setOutput((lines) => [
+      setExecOutput((lines) => [
         ...lines,
         `$ ${command}`,
-        result.stdout,
-        ...(result.stderr ? [result.stderr] : []),
+        ...(result.stdout ? result.stdout.split('\n') : []),
+        ...(result.stderr ? result.stderr.split('\n') : []),
         `— 退出码 ${result.exit_code} · 耗时 ${result.duration_ms} ms`,
+        '',
       ])
     } catch (error) {
       message.error(error instanceof Error ? error.message : '命令执行失败')
     }
   }
 
+  const alive = session?.status === 'RUNNING'
+
   return (
     <Page
-      title={session?.name ?? '交互式会话'}
-      description="临时计算节点——SSH 与 Web 终端都在时限内开放，到点自动回收。"
-      actions={
+      title={
         <Space>
+          {session?.name ?? '交互式会话'}
+          {session ? <StatusTag status={session.status} kind="session" /> : null}
+        </Space>
+      }
+      description={
+        <Space size={12} wrap>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            镜像 {session?.image ?? '—'}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            创建于{' '}
+            {session?.created_at ? new Date(session.created_at).toLocaleString('zh-CN') : '—'}
+          </Typography.Text>
+          {session?.error_message ? (
+            <Typography.Text type="danger" style={{ fontSize: 12 }}>
+              {session.error_message}
+            </Typography.Text>
+          ) : null}
+        </Space>
+      }
+      actions={
+        <Space wrap>
           <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/sessions')}>
             返回列表
           </Button>
-          <Button onClick={() => void loadAccess()}>查看接入凭据</Button>
           <Button
             type="primary"
             icon={<PlayCircleOutlined />}
-            disabled={session?.status !== 'RUNNING'}
+            disabled={!alive}
             onClick={() => void handleConnect()}
           >
             连接终端
           </Button>
+          {alive ? (
+            <Popconfirm
+              title="释放这个会话？"
+              description="节点上的进程会终止，计算节点随即回收。"
+              okText="释放"
+              okButtonProps={{ danger: true }}
+              cancelText="再想想"
+              onConfirm={async () => {
+                try {
+                  await release.mutateAsync(sessionId as string)
+                  message.success('会话已释放')
+                  socketRef.current?.close()
+                } catch (error) {
+                  message.error(error instanceof Error ? error.message : '释放失败')
+                }
+              }}
+            >
+              <Button danger icon={<StopOutlined />} loading={release.isPending}>
+                释放会话
+              </Button>
+            </Popconfirm>
+          ) : null}
         </Space>
       }
     >
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={12} lg={6}>
-          <StatCard
-            title="状态"
-            value={session ? statusMeta(session.status).label : '—'}
-            hint={session?.error_message ?? undefined}
-          />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard
-            title="剩余时限"
+      <div className="job-stage">
+        <div className="job-stage__facts">
+          <Fact
+            label="剩余时限"
             value={
               remaining === null
-                ? '—'
+                ? session?.status === 'RUNNING'
+                  ? '—'
+                  : '已结束'
                 : remaining <= 0
                   ? '已到期'
                   : `${Math.floor(remaining / 60)} 分 ${remaining % 60} 秒`
             }
+            urgent={remaining !== null && remaining > 0 && remaining < 600}
           />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard title="节点" value={session?.node_name ?? '—'} hint={session?.endpoint ?? undefined} />
-        </Col>
-        <Col xs={12} lg={6}>
-          <StatCard
-            title="资源"
+          <Fact
+            label="节点"
+            value={session?.node_name ?? '—'}
+            title={session?.node_name ?? undefined}
+          />
+          <Fact
+            label="资源"
             value={`${session?.cpu_cores ?? 0} 核 / ${Math.round((session?.mem_mb ?? 0) / 1024)} GB`}
-            hint={session?.image}
           />
-        </Col>
-      </Row>
+          <Fact label="接入端口" value={session?.ssh_port ? String(session.ssh_port) : '—'} />
+        </div>
+      </div>
 
-      <Card size="small" className="app-card" title="SSH 接入" style={{ marginBottom: 16 }}>
+      <Card
+        size="small"
+        className="app-card"
+        title="SSH 接入"
+        style={{ marginBottom: 16 }}
+        extra={
+          access ? (
+            <Button size="small" onClick={() => void loadAccess()}>
+              重新取凭据
+            </Button>
+          ) : (
+            <Button size="small" type="primary" onClick={() => void loadAccess()}>
+              取接入凭据
+            </Button>
+          )
+        }
+      >
         {access ? (
           <Space direction="vertical" size={8} style={{ width: '100%' }}>
-            <Typography.Text>
-              <code>ssh -p {access.port} {access.username}@{access.host}</code>
-            </Typography.Text>
-            <Space size={16} wrap>
-              <Typography.Text copyable={{ text: access.password }} style={{ fontSize: 12 }}>
-                口令 {access.password}
+            <Space size={8} wrap>
+              <Typography.Text copyable={{ text: access.username }} style={{ fontSize: 13 }}>
+                用户 {access.username}
               </Typography.Text>
+              <Typography.Text copyable={{ text: access.host }} style={{ fontSize: 13 }}>
+                主机 {access.host}
+              </Typography.Text>
+              <Typography.Text copyable={{ text: String(access.port) }} style={{ fontSize: 13 }}>
+                端口 {access.port}
+              </Typography.Text>
+              <Typography.Text copyable={{ text: access.password }} style={{ fontSize: 13 }}>
+                口令{' '}
+                {revealPassword ? (
+                  access.password
+                ) : (
+                  <Typography.Text type="secondary">••••••</Typography.Text>
+                )}
+              </Typography.Text>
+              <Button
+                type="text"
+                size="small"
+                icon={revealPassword ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                onClick={() => setRevealPassword((value) => !value)}
+              >
+                {revealPassword ? '隐藏' : '显示'}
+              </Button>
             </Space>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              口令是一次性的，节点回收后失效。
+            </Typography.Text>
           </Space>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            点右上角「查看接入凭据」取节点地址与口令。
+            凭据不随列表与详情下发——点「取接入凭据」单独取，浏览器不会把它缓存下来。
           </Typography.Text>
         )}
       </Card>
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
-          <Card size="small" className="app-card" title="命令执行">
+          <Card
+            size="small"
+            className="app-card"
+            title="命令执行"
+            extra={
+              execOutput.length > 0 ? (
+                <Button size="small" type="link" onClick={() => setExecOutput([])}>
+                  清空
+                </Button>
+              ) : null
+            }
+          >
             <Space.Compact style={{ width: '100%', marginBottom: 12 }}>
               <Input
                 placeholder="要执行的命令"
@@ -240,6 +360,17 @@ export function SessionDetailPage() {
                 执行
               </Button>
             </Space.Compact>
+            <div className="session-console">
+              {execOutput.length === 0 ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  跑一条命令，结果出在这里。
+                </Typography.Text>
+              ) : (
+                execOutput.map((line, index) => (
+                  <div key={index}>{line}</div>
+                ))
+              )}
+            </div>
             <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
               单次执行有超时上限，命令跑在节点容器里。
             </Typography.Paragraph>
@@ -252,39 +383,30 @@ export function SessionDetailPage() {
             title="终端"
             extra={
               connected ? (
-                <Tag color="green">已连接</Tag>
+                <Space size={6}>
+                  <Tag color="success">已连接</Tag>
+                  <Button
+                    size="small"
+                    icon={<DisconnectOutlined />}
+                    onClick={() => socketRef.current?.close()}
+                  >
+                    断开
+                  </Button>
+                </Space>
               ) : (
-                <Button
-                  size="small"
-                  icon={<DisconnectOutlined />}
-                  onClick={() => socketRef.current?.close()}
-                >
-                  断开
+                <Button size="small" icon={<PlayCircleOutlined />} onClick={() => void handleConnect()}>
+                  连接
                 </Button>
               )
             }
           >
-            <div
-              className="session-terminal"
-              style={{
-                height: 260,
-                overflowY: 'auto',
-                padding: 12,
-                borderRadius: 8,
-                background: 'var(--surface-sunken, rgba(0,0,0,0.04))',
-                fontFamily: 'var(--font-mono, monospace)',
-                fontSize: 12,
-                lineHeight: 1.6,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-all',
-              }}
-            >
-              {output.length === 0 ? (
+            <div className="session-console session-console--terminal" ref={terminalRef}>
+              {terminalOutput.length === 0 ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   点「连接终端」接入节点。
                 </Typography.Text>
               ) : (
-                output.map((line, index) => (
+                terminalOutput.map((line, index) => (
                   <div key={index}>{line}</div>
                 ))
               )}
@@ -295,12 +417,47 @@ export function SessionDetailPage() {
                 value={terminalInput}
                 onChange={(event) => setTerminalInput(event.target.value)}
                 onPressEnter={handleSend}
+                disabled={!connected}
               />
-              <Button onClick={handleSend}>发送</Button>
+              <Button onClick={handleSend} disabled={!connected}>
+                发送
+              </Button>
             </Space.Compact>
           </Card>
         </Col>
       </Row>
     </Page>
+  )
+}
+
+/** 页头下的一条事实——**标签小、数字大**。 */
+function Fact({
+  label,
+  value,
+  title,
+  urgent,
+}: {
+  label: string
+  value: string
+  /** 长值的完整内容——悬停看全的 */
+  title?: string
+  urgent?: boolean
+}) {
+  const body = (
+    <span
+      className={
+        urgent
+          ? 'job-fact__value session-remaining--urgent tabular'
+          : 'job-fact__value tabular'
+      }
+    >
+      {value}
+    </span>
+  )
+  return (
+    <div className="job-fact">
+      <span className="job-fact__label">{label}</span>
+      {title ? <Tooltip title={title}>{body}</Tooltip> : body}
+    </div>
   )
 }

@@ -107,12 +107,14 @@ class JobRepository:
                 condition = JobModel.name.ilike(f"%{text}%")
             stmt = stmt.where(condition)
         if after is not None:
+            # **倒序翻页**——最新的任务在最前面，
+            # 游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, job_id = after
             stmt = stmt.where(
-                (JobModel.created_at > created_at)
-                | ((JobModel.created_at == created_at) & (JobModel.id > job_id))
+                (JobModel.created_at < created_at)
+                | ((JobModel.created_at == created_at) & (JobModel.id < job_id))
             )
-        stmt = stmt.order_by(JobModel.created_at, JobModel.id).limit(limit)
+        stmt = stmt.order_by(JobModel.created_at.desc(), JobModel.id.desc()).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_job(model) for model in models]
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from mtcasp.application.quota_service import (
@@ -22,6 +25,7 @@ from mtcasp.infrastructure.db.catalog_repositories import (
     TemplateRepository,
 )
 from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.db.models import Job as JobModel
 from mtcasp.infrastructure.db.repositories import (
     MembershipRepository,
     ProjectRepository,
@@ -278,6 +282,35 @@ def test_job_list_is_tenant_scoped(
 
     other_headers = _login(client, "other@example.com", other_tenant.id)
     assert client.get("/api/v1/jobs", headers=other_headers).json()["items"] == []
+
+
+def test_job_list_puts_newest_first(
+    client: TestClient, workspace: dict[str, Any], db_session: Session
+) -> None:
+    """**最新的作业排在最前面**——用户找的是刚提交的那个。"""
+    headers = _login(client, "admin@example.com", workspace["tenant_id"])
+    first = client.post(
+        "/api/v1/jobs", json=_submit_body(workspace, "key-newest-1"), headers=headers
+    )
+    second = client.post(
+        "/api/v1/jobs", json=_submit_body(workspace, "key-newest-2"), headers=headers
+    )
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+
+    # **把时间戳拉开**——同一微秒里创建的两条只能按 UUID 排，
+    # 那是随机的，测不出顺序
+    db_session.execute(
+        update(JobModel)
+        .where(JobModel.id == uuid.UUID(first.json()["id"]))
+        .values(created_at=datetime.now(UTC) - timedelta(minutes=5))
+    )
+    db_session.commit()
+
+    items = client.get("/api/v1/jobs", headers=headers).json()["items"]
+    assert len(items) == 2
+    assert items[0]["id"] == second.json()["id"]
+    assert items[1]["id"] == first.json()["id"]
 
 
 def test_cross_tenant_job_access_is_not_found(

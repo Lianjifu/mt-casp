@@ -81,22 +81,25 @@ class KnowledgeBaseRepository:
         limit: int = 50,
         keyword: str | None = None,
     ) -> list[KnowledgeBase]:
-        """按 (created_at, id) 游标翻页。"""
+        """按 (created_at, id) 游标翻页，**最新的库在最前面**。"""
         stmt: Select[Any] = select(KnowledgeBaseModel).where(
             KnowledgeBaseModel.tenant_id == tenant_id
         )
         if keyword:
             stmt = stmt.where(KnowledgeBaseModel.name.ilike(f"%{keyword}%"))
         if after is not None:
+            # **倒序翻页**——游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, base_id = after
             stmt = stmt.where(
-                (KnowledgeBaseModel.created_at > created_at)
+                (KnowledgeBaseModel.created_at < created_at)
                 | (
                     (KnowledgeBaseModel.created_at == created_at)
-                    & (KnowledgeBaseModel.id > base_id)
+                    & (KnowledgeBaseModel.id < base_id)
                 )
             )
-        stmt = stmt.order_by(KnowledgeBaseModel.created_at, KnowledgeBaseModel.id).limit(limit)
+        stmt = stmt.order_by(
+            KnowledgeBaseModel.created_at.desc(), KnowledgeBaseModel.id.desc()
+        ).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_base(model) for model in models]
 
@@ -187,22 +190,23 @@ class KnowledgeDocumentRepository:
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
     ) -> list[KnowledgeDocument]:
-        """按 (created_at, id) 游标翻页。"""
+        """按 (created_at, id) 游标翻页，**最新的文档在最前面**。"""
         stmt: Select[Any] = select(KnowledgeDocumentModel).where(
             KnowledgeDocumentModel.knowledge_base_id == knowledge_base_id
         )
         if after is not None:
+            # **倒序翻页**——游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, document_id = after
             stmt = stmt.where(
-                (KnowledgeDocumentModel.created_at > created_at)
+                (KnowledgeDocumentModel.created_at < created_at)
                 | (
                     (KnowledgeDocumentModel.created_at == created_at)
-                    & (KnowledgeDocumentModel.id > document_id)
+                    & (KnowledgeDocumentModel.id < document_id)
                 )
             )
-        stmt = stmt.order_by(KnowledgeDocumentModel.created_at, KnowledgeDocumentModel.id).limit(
-            limit
-        )
+        stmt = stmt.order_by(
+            KnowledgeDocumentModel.created_at.desc(), KnowledgeDocumentModel.id.desc()
+        ).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_document(model) for model in models]
 

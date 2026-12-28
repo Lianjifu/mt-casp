@@ -695,7 +695,7 @@ function elapsedOf(job: Schemas['JobResponse'], now: number): string {
 }
 
 /** 会话节点还剩多久。 */
-function remainingOf(expiresAt: string | null, now: number): string {
+function remainingOf(expiresAt: string | null | undefined, now: number): string {
   if (!expiresAt) {
     return '不限时'
   }

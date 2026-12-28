@@ -218,6 +218,32 @@ def test_list_sessions_returns_tenant_sessions(
     assert body["items"][0]["name"] == "调参会话"
 
 
+def test_list_sessions_puts_newest_first(
+    client: TestClient,
+    workspace: dict[str, Any],
+    use_provider: FakeNodeProvider,
+    db_session: Session,
+) -> None:
+    """**最新的会话排在最前面**——用户找的是刚开的那台节点。"""
+    first = _create_session(client, workspace)
+    second = _create_session(client, workspace)
+    # **把时间戳拉开**——同一微秒里创建的两条只能按 UUID 排，
+    # 那是随机的，测不出顺序
+    db_session.execute(
+        update(InteractiveSessionModel)
+        .where(InteractiveSessionModel.id == uuid.UUID(first["id"]))
+        .values(created_at=datetime.now(UTC) - timedelta(minutes=5))
+    )
+    db_session.commit()
+    headers = _login(client, "owner@example.com", workspace["tenant_id"])
+    response = client.get("/api/v1/sessions", headers=headers)
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert len(items) == 2
+    assert items[0]["id"] == second["id"]
+    assert items[1]["id"] == first["id"]
+
+
 def test_release_session_is_idempotent(
     client: TestClient, workspace: dict[str, Any], use_provider: FakeNodeProvider
 ) -> None:

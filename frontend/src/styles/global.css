@@ -1323,6 +1323,11 @@ body {
   font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text-primary);
+  /* **节点名是一长串容器 ID**——放不下就截断，悬停看全的 */
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* **窄屏上阶段条会挤**——改成竖着排 */
@@ -1389,4 +1394,43 @@ body {
 /* **有效性判定**——规则一条一行，别把 JSON 摊在单元格里 */
 .job-validation {
   margin-top: var(--sp-2);
+}
+
+/* ---- 交互式会话 ----
+ *
+ * **命令执行与终端分两块输出**——它们是两件事：
+ * 命令执行是"跑一条、看结果"，终端是"连进去、一直待着"。
+ */
+.session-console {
+  height: 220px;
+  overflow-y: auto;
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 终端那块高一点——它是要一直待着的 */
+.session-console--terminal {
+  height: 280px;
+}
+
+/* **快到期了要显眼**——用户得有时间反应 */
+.session-remaining--urgent {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* **镜像名与节点名都是长串**——截断，别让表格被撑开 */
+.job-cell__id {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

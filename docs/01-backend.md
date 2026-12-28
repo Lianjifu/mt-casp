@@ -1020,6 +1020,10 @@ Attempt 与 Job 分离的目的：重试产生新 Attempt 行，旧 Attempt 保�
 - 租户上下文：请求头 `X-Tenant-Id`（或 JWT 中单租户默认），服务端强制校验用户在该租户的 membership。
 - Executor 鉴权：`Authorization: Bearer <cluster_executor_token>`，只可访问 `/api/v1/executor/*`。
 - 分页：游标式 `?cursor=&limit=`（默认 50，最大 200），响应含 `next_cursor`。列表响应统一包一层：`{"items":[...], "next_cursor": "..."}`。
+- **列表排序分两类**：活动类列表（作业、交互式会话、知识库、库内文档）按 `created_at` **倒序**——
+  用户找的是刚提交/刚开的那个，最新的必须在最前面；管理类列表（用户、项目、课题组）与
+  流水类列表（用量、审计）保持正序。游标编码的是最后一条的 `(created_at, id)`，
+  倒序翻页时"游标之后"指更旧的一侧，比较符相应取反。
 - 错误体统一：
   ```json
   {"error": {"code": "QUOTA_EXCEEDED", "message": "并发任务数已达上限 (10)", "details": {...}, "request_id": "01J..."}}

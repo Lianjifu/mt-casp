@@ -1,60 +1,19 @@
 /**
  * 交互式会话接口。
  *
- * **类型手写**——接口的响应模型定义在后端路由模块里，
- * openapi 重新生成之前引用不到。
+ * **类型取自生成的契约**——后端已经把会话的响应模型放进 OpenAPI，
+ * 手写一份只会和契约漂移。
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api } from './client'
+import { api, type Schemas } from './client'
 import { type Page, queryKeys } from './common'
 
-export interface InteractiveSessionResponse {
-  id: string
-  tenant_id: string
-  project_id: string
-  owner_user_id: string
-  name: string
-  image: string
-  cpu_cores: number
-  mem_mb: number
-  gpu_count: number
-  status: string
-  node_name: string | null
-  endpoint: string | null
-  ssh_port: number | null
-  ssh_username: string | null
-  error_message: string | null
-  expires_at: string | null
-  released_at: string | null
-  created_at: string | null
-}
-
-export interface SessionCreate {
-  name: string
-  project_id: string
-  image?: string
-  cpu_cores?: number
-  mem_mb?: number
-  gpu_count?: number
-  partition?: string
-  ttl_seconds?: number
-}
-
-export interface SessionAccess {
-  host: string
-  port: number
-  username: string
-  password: string
-}
-
-export interface SessionExecResult {
-  stdout: string
-  stderr: string
-  exit_code: number
-  duration_ms: number
-}
+export type InteractiveSessionResponse = Schemas['SessionResponse']
+export type SessionCreate = Schemas['SessionCreate']
+export type SessionAccess = Schemas['SessionAccessResponse']
+export type SessionExecResult = Schemas['SessionExecResponse']
 
 export function fetchSessions(params?: { cursor?: string; limit?: number; status?: string }) {
   return api.get<Page<InteractiveSessionResponse>>('/api/v1/sessions', { query: params })
@@ -105,6 +64,15 @@ export function useSession(sessionId: string | undefined) {
     queryFn: () => fetchSession(sessionId as string),
     enabled: Boolean(sessionId),
     staleTime: 5_000,
+    // **会话状态会自己变**——节点到点会被回收，
+    // 页面不刷新就还显示"运行中"
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const status = query.state.data?.status
+      return status === 'RUNNING' || status === 'PENDING' ? 5_000 : false
+    },
   })
 }
 

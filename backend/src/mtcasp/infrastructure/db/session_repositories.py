@@ -107,24 +107,25 @@ class InteractiveSessionRepository:
         after: tuple[datetime, uuid.UUID] | None,
         limit: int,
     ) -> list[InteractiveSession]:
-        """按 (created_at, id) 游标翻页。"""
+        """按 (created_at, id) 游标翻页，**最新的会话在最前面**。"""
         stmt: Select[Any] = select(InteractiveSessionModel).where(
             InteractiveSessionModel.tenant_id == tenant_id
         )
         if status is not None:
             stmt = stmt.where(InteractiveSessionModel.status == status)
         if after is not None:
+            # **倒序翻页**——游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, session_id = after
             stmt = stmt.where(
-                (InteractiveSessionModel.created_at > created_at)
+                (InteractiveSessionModel.created_at < created_at)
                 | (
                     (InteractiveSessionModel.created_at == created_at)
-                    & (InteractiveSessionModel.id > session_id)
+                    & (InteractiveSessionModel.id < session_id)
                 )
             )
-        stmt = stmt.order_by(InteractiveSessionModel.created_at, InteractiveSessionModel.id).limit(
-            limit
-        )
+        stmt = stmt.order_by(
+            InteractiveSessionModel.created_at.desc(), InteractiveSessionModel.id.desc()
+        ).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_session(model) for model in models]
 

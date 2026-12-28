@@ -32,6 +32,15 @@ export const JOB_STATUS_META: Record<JobStatus, StatusMeta> = {
   CANCELLING: { label: '取消中', color: 'warning' },
 }
 
+/** 交互式会话状态。RUNNING 带脉冲——节点活着就该看得出。 */
+export const SESSION_STATUS_META: Record<string, StatusMeta> = {
+  PENDING: { label: '分配中', color: 'processing' },
+  RUNNING: { label: '运行中', color: 'success', pulsing: true },
+  EXPIRED: { label: '已过期', color: 'default' },
+  RELEASED: { label: '已释放', color: 'default' },
+  FAILED: { label: '分配失败', color: 'error' },
+}
+
 export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
   CREATING: { label: '生成中', color: 'processing' },
   RUNNING: { label: '运行中', color: 'processing', pulsing: true },
@@ -85,6 +94,11 @@ export function retentionClassLabel(value: string): string {
 /** 未知状态兜底——后端加了新状态时前端不至于渲染空白。 */
 export function jobStatusMeta(status: string): StatusMeta {
   return JOB_STATUS_META[status as JobStatus] ?? { label: status, color: 'default' }
+}
+
+/** 会话状态兜底——后端加了新状态时前端不至于渲染空白。 */
+export function sessionStatusMeta(status: string): StatusMeta {
+  return SESSION_STATUS_META[status] ?? { label: status, color: 'default' }
 }
 
 export function batchStatusMeta(status: string): StatusMeta {
