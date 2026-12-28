@@ -1,16 +1,19 @@
 /**
- * 任务概览。
+ * 作业概览。
  *
  * **结果摘要卡是这一页的重点**——用户看的是解析器抽出的指标与判定，
- * 不是文件名的存在与否。
+ * 不是文件名的存在与否。所以它排在最前面。
+ *
+ * **判定与指标分开**——指标是数字，判定是"这次算不算成功"，
+ * 两件事混在一张表里会让人找不到自己关心的那个。
  */
 
 import { Card, Descriptions, Empty, Space, Table, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import type { JobResponse } from '@/api/common'
-import { useJobResults } from '@/api/jobs'
 import type { Schemas } from '@/api/client'
+import { useJobResults } from '@/api/jobs'
 
 /** 计算状态 → 展示口径。NOT_CONVERGED 是业务失败，不是系统错误。 */
 const COMPUTATION_STATUS: Record<string, { label: string; color: string }> = {
@@ -41,6 +44,125 @@ function formatTime(value: string | null | undefined): string {
 interface MetricValue {
   value?: unknown
   unit?: string
+}
+
+/** 一条有效性规则的形状——后端规则引擎给的。 */
+interface ValidationRule {
+  /** 列表用的行标识——规则本身没有主键 */
+  id: string
+  metric?: string
+  op?: string
+  actual?: unknown
+  expected?: unknown
+  unit?: string
+  passed?: boolean
+  reason?: string
+}
+
+function asRule(value: unknown, index: number): ValidationRule {
+  const rule = (typeof value === 'object' && value !== null ? value : {}) as Omit<
+    ValidationRule,
+    'id'
+  >
+  return { ...rule, id: `rule-${index}` }
+}
+
+/**
+ * 有效性判定。
+ *
+ * **规则单独列出来**——`rules` 里是判定依据，
+ * 直接把 JSON 摊在单元格里谁也读不懂；一条规则一行，
+ * 指标、实际、期望、判定四件事各占一列。
+ */
+function ValidationBlock({ validation }: { validation: Record<string, unknown> }) {
+  const rules = Array.isArray(validation['rules'])
+    ? (validation['rules'] as unknown[]).map(asRule)
+    : []
+  const converged = validation['converged']
+  const status = typeof validation['status'] === 'string' ? validation['status'] : ''
+  const reason = typeof validation['reason'] === 'string' ? validation['reason'] : ''
+  const missing = Array.isArray(validation['missing_metrics'])
+    ? (validation['missing_metrics'] as unknown[]).map(String)
+    : []
+
+  const passed = converged === true || status === 'CONVERGED'
+  const statusLabel = COMPUTATION_STATUS[status]?.label ?? status
+  // **理由与结论重复时就不重复说**——"全部规则通过"出现两次没有意义
+  const showReason = reason !== '' && reason !== statusLabel
+
+  const ruleColumns: ColumnsType<ValidationRule> = [
+    { title: '指标', dataIndex: 'metric', key: 'metric', render: (v?: string) => v ?? '—' },
+    {
+      title: '实际',
+      dataIndex: 'actual',
+      key: 'actual',
+      align: 'right',
+      render: (value: unknown, record) => (
+        <span className="tabular">
+          {asText(value)}
+          {record.unit ? ` ${record.unit}` : ''}
+        </span>
+      ),
+    },
+    {
+      title: '期望',
+      dataIndex: 'expected',
+      key: 'expected',
+      align: 'right',
+      render: (value: unknown, record) => (
+        <span className="tabular">
+          {asText(value)}
+          {record.op ? ` ${record.op}` : ''}
+        </span>
+      ),
+    },
+    {
+      title: '判定',
+      key: 'passed',
+      width: 160,
+      render: (_, record) => (
+        <Space size={6}>
+          <Tag color={record.passed ? 'success' : 'error'}>
+            {record.passed ? '通过' : '不通过'}
+          </Tag>
+          {record.reason ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {record.reason}
+            </Typography.Text>
+          ) : null}
+        </Space>
+      ),
+    },
+  ]
+
+  return (
+    <div className="job-validation">
+      <Space size={8} wrap>
+        <Tag color={passed ? 'success' : 'error'}>{passed ? '全部规则通过' : '有规则未通过'}</Tag>
+        {status ? <Tag>{statusLabel}</Tag> : null}
+        {showReason ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {reason}
+          </Typography.Text>
+        ) : null}
+        {missing.length > 0 ? (
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            缺少指标：{missing.join('、')}
+          </Typography.Text>
+        ) : null}
+      </Space>
+      {rules.length > 0 ? (
+        <Table
+          size="small"
+          rowKey="id"
+          pagination={false}
+          columns={ruleColumns}
+          dataSource={rules}
+          style={{ marginTop: 8 }}
+        />
+      ) : null}
+    </div>
+  )
 }
 
 export function JobOverview({ job }: { job: JobResponse }) {
@@ -80,9 +202,72 @@ export function JobOverview({ job }: { job: JobResponse }) {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Card
+        title="结果摘要"
+        size="small"
+        className="app-card"
+        extra={
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            来自解析器与规则引擎，不是文件名
+          </Typography.Text>
+        }
+      >
+        {results.isLoading ? (
+          <Typography.Text type="secondary">解析中…</Typography.Text>
+        ) : !results.data || results.data.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="还没有解析结果——作业未跑完或该软件没有配置解析器"
+          />
+        ) : (
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            {results.data.map((summary: Schemas['JobResultSummaryResponse']) => (
+              <div key={summary.id} className="job-summary">
+                <div className="job-summary__head">
+                  <Tag color={COMPUTATION_STATUS[summary.computation_status]?.color ?? 'default'}>
+                    {COMPUTATION_STATUS[summary.computation_status]?.label ??
+                      summary.computation_status}
+                  </Tag>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    解析器 {summary.parser_key} / {summary.parser_version} · 尝试{' '}
+                    {summary.attempt_id.slice(0, 8)}
+                  </Typography.Text>
+                </div>
+                {summary.computation_status === 'NOT_CONVERGED' ? (
+                  <Typography.Paragraph type="warning" style={{ marginBottom: 8 }}>
+                    数值未收敛——按平台口径这属于业务失败，不会自动重算，
+                    需要调整参数后重新提交。
+                  </Typography.Paragraph>
+                ) : null}
+                <Table
+                  size="small"
+                  rowKey={(row) => row[0]}
+                  pagination={false}
+                  columns={metricColumns}
+                  dataSource={Object.entries(summary.metrics ?? {}) as [string, MetricValue][]}
+                  locale={{
+                    emptyText: (
+                      <Typography.Text type="secondary">这次尝试没有解析出指标</Typography.Text>
+                    ),
+                  }}
+                />
+                {summary.validation && Object.keys(summary.validation).length > 0 ? (
+                  <div style={{ marginTop: 8 }}>
+                    <Typography.Text strong style={{ fontSize: 13 }}>
+                      有效性判定
+                    </Typography.Text>
+                    <ValidationBlock validation={summary.validation} />
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </Space>
+        )}
+      </Card>
+
       <Card title="参数快照" size="small" className="app-card">
         {Object.keys(parameters).length === 0 ? (
-          <Typography.Text type="secondary">该任务没有参数</Typography.Text>
+          <Typography.Text type="secondary">该作业没有参数</Typography.Text>
         ) : (
           <Descriptions size="small" column={3} bordered>
             {Object.entries(parameters).map(([key, value]) => (
@@ -96,7 +281,7 @@ export function JobOverview({ job }: { job: JobResponse }) {
 
       <Card title="输入文件" size="small" className="app-card">
         {inputs.length === 0 ? (
-          <Typography.Text type="secondary">该任务没有输入文件</Typography.Text>
+          <Typography.Text type="secondary">该作业没有输入文件</Typography.Text>
         ) : (
           <Table
             size="small"
@@ -140,47 +325,6 @@ export function JobOverview({ job }: { job: JobResponse }) {
           <Descriptions.Item label="开始时间">{formatTime(job.started_at)}</Descriptions.Item>
           <Descriptions.Item label="结束时间">{formatTime(job.finished_at)}</Descriptions.Item>
         </Descriptions>
-      </Card>
-
-      <Card title="结果摘要" size="small" className="app-card">
-        {results.isLoading ? (
-          <Typography.Text type="secondary">解析中…</Typography.Text>
-        ) : !results.data || results.data.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="还没有解析结果——任务未跑完或该软件没有配置解析器"
-          />
-        ) : (
-          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            {results.data.map((summary: Schemas['JobResultSummaryResponse']) => (
-              <div key={summary.id}>
-                <Space style={{ marginBottom: 8 }}>
-                  <Tag color={COMPUTATION_STATUS[summary.computation_status]?.color ?? 'default'}>
-                    {COMPUTATION_STATUS[summary.computation_status]?.label ??
-                      summary.computation_status}
-                  </Tag>
-                  <Typography.Text type="secondary">
-                    解析器 {summary.parser_key} / {summary.parser_version} · 尝试{' '}
-                    {summary.attempt_id.slice(0, 8)}
-                  </Typography.Text>
-                </Space>
-                {summary.computation_status === 'NOT_CONVERGED' ? (
-                  <Typography.Paragraph type="warning" style={{ marginBottom: 8 }}>
-                    数值未收敛——按平台口径这属于业务失败，不会自动重算，
-                    需要调整参数后重新提交。
-                  </Typography.Paragraph>
-                ) : null}
-                <Table
-                  size="small"
-                  rowKey={(row) => row[0]}
-                  pagination={false}
-                  columns={metricColumns}
-                  dataSource={Object.entries(summary.metrics ?? {}) as [string, MetricValue][]}
-                />
-              </div>
-            ))}
-          </Space>
-        )}
       </Card>
 
       {job.error_message ? (

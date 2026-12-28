@@ -13,7 +13,7 @@ import { useState } from 'react'
 import type { ArtifactResponse } from '@/api/common'
 import { fetchTextByUrl, requestDownloadUrls, useArtifacts } from '@/api/files'
 import { EmptyState } from '@/components/common/EmptyState'
-import { ARTIFACT_KIND_LABEL } from '@/constants/status'
+import { ARTIFACT_KIND_LABEL, retentionClassLabel } from '@/constants/status'
 import type { ArtifactKind } from '@/types'
 
 function formatSize(bytes: number): string {
@@ -92,6 +92,7 @@ export function ArtifactsPanel({ jobId }: { jobId: string }) {
       dataIndex: 'retention_class',
       key: 'retention_class',
       width: 110,
+      render: (value: string) => retentionClassLabel(value),
     },
     {
       title: '操作',

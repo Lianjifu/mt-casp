@@ -3,13 +3,16 @@
  *
  * **事件流是只追加的**——时间线直接渲染后端给的事件，
  * 不在前端推断状态变化。
+ *
+ * **状态名用中文**——事件里记的是枚举值（`QUEUED`），
+ * 直接显示出来用户得自己翻译。
  */
 
 import { Card, Empty, Timeline, Typography } from 'antd'
 
-import { useJobEvents } from '@/api/jobs'
-import { ACTOR_LABEL } from '@/constants/status'
 import { StatusTag } from '@/components/common/StatusTag'
+import { useJobEvents } from '@/api/jobs'
+import { ACTOR_LABEL, jobStatusMeta } from '@/constants/status'
 import type { ActorType } from '@/types'
 
 function formatDuration(seconds: number): string {
@@ -47,10 +50,18 @@ export function TimelinePanel({ jobId }: { jobId: string }) {
           return {
             color: failed ? 'red' : 'blue',
             children: (
-              <div>
-                <SpaceLine>
+              <div className="job-event">
+                <div className="job-event__head">
+                  {event.from_status ? (
+                    <>
+                      <span className="job-event__from">
+                        {jobStatusMeta(event.from_status).label}
+                      </span>
+                      <span className="job-event__arrow">→</span>
+                    </>
+                  ) : null}
                   <StatusTag status={event.to_status} />
-                  <Typography.Text type="secondary">
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {ACTOR_LABEL[event.actor_type as ActorType] ?? event.actor_type}
                   </Typography.Text>
                   {gap !== null && gap >= 0 ? (
@@ -58,24 +69,13 @@ export function TimelinePanel({ jobId }: { jobId: string }) {
                       耗时 {formatDuration(gap)}
                     </Typography.Text>
                   ) : null}
-                </SpaceLine>
-                {event.message ? <div>{event.message}</div> : null}
+                </div>
+                {event.message ? <div className="job-event__message">{event.message}</div> : null}
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {event.created_at ? new Date(event.created_at).toLocaleString('zh-CN') : ''}
-                  {event.from_status ? ` · 由 ${event.from_status} 迁移` : ''}
                 </Typography.Text>
                 {failed && event.payload && Object.keys(event.payload).length > 0 ? (
-                  <pre
-                    style={{
-                      margin: '6px 0 0',
-                      padding: 8,
-                      background: '#fff7e6',
-                      borderRadius: 4,
-                      fontSize: 12,
-                    }}
-                  >
-                    {JSON.stringify(event.payload, null, 2)}
-                  </pre>
+                  <pre className="job-event__payload">{JSON.stringify(event.payload, null, 2)}</pre>
                 ) : null}
               </div>
             ),
@@ -84,8 +84,4 @@ export function TimelinePanel({ jobId }: { jobId: string }) {
       />
     </Card>
   )
-}
-
-function SpaceLine({ children }: { children: React.ReactNode }) {
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{children}</div>
 }

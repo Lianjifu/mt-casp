@@ -11,7 +11,6 @@ import type { ColumnsType } from 'antd/es/table'
 import type { JobResponse } from '@/api/common'
 import { useArtifacts } from '@/api/files'
 import { useJobResults } from '@/api/jobs'
-import { failureCategoryLabel } from '@/constants/status'
 
 interface AttemptRow {
   attemptId: string
@@ -104,7 +103,7 @@ export function AttemptsPanel({ job }: { job: JobResponse }) {
     <Card className="app-card">
       <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
         后端暂未提供尝试列表接口，这里按产物与解析结果里记录的尝试标识聚合；
-        失败类别在任务概览的失败信息里查看（{failureCategoryLabel('UNKNOWN')}类别以平台记录为准）。
+        失败类别以平台记录为准，可在「概览」的失败信息里查看。
       </Typography.Paragraph>
       <Table
         size="small"

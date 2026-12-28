@@ -1285,3 +1285,108 @@ body {
   border-radius: var(--radius-md);
   background: var(--danger-bg);
 }
+
+/* ---- 作业详情：阶段进度与事实行 ----
+ *
+ * **页头先回答"到哪一步了"**——进度条说阶段，事实行说时间。
+ * 两者都在 Tab 之前，用户不用点进去就知道作业走到哪儿、跑了多久。
+ */
+.job-stage {
+  padding: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.job-stage__facts {
+  display: flex;
+  gap: var(--sp-6);
+  flex-wrap: wrap;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.job-fact {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.job-fact__label {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+.job-fact__value {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* **窄屏上阶段条会挤**——改成竖着排 */
+@media (max-width: 991px) {
+  .job-stage__facts {
+    gap: var(--sp-4);
+  }
+
+  .job-fact {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+
+/* ---- 结果摘要 ---- */
+.job-summary + .job-summary {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.job-summary__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-2);
+}
+
+/* ---- 时间线事件 ---- */
+.job-event__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.job-event__from {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+.job-event__arrow {
+  color: var(--text-tertiary);
+}
+
+.job-event__message {
+  margin: var(--sp-1) 0;
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+}
+
+/* **失败事件的现场**——用令牌上色，暗色下才不会白得刺眼 */
+.job-event__payload {
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+/* **有效性判定**——规则一条一行，别把 JSON 摊在单元格里 */
+.job-validation {
+  margin-top: var(--sp-2);
+}

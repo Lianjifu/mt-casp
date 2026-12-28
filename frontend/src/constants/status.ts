@@ -48,6 +48,13 @@ export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   RESULT_SUMMARY: '结果摘要',
 }
 
+/** 保留策略分级（与后端 `RetentionClass` 一致）。 */
+export const RETENTION_CLASS_LABEL: Record<string, string> = {
+  PERMANENT: '永久保留',
+  STANDARD: '标准保留',
+  EPHEMERAL: '临时保留',
+}
+
 export const ACTOR_LABEL: Record<ActorType, string> = {
   USER: '用户',
   SYSTEM: '系统',
@@ -68,6 +75,11 @@ export const FAILURE_CATEGORY_LABEL: Record<FailureCategory, string> = {
   ARCHIVE: '归档失败',
   PARSE: '解析失败',
   UNKNOWN: '未知',
+}
+
+/** 保留策略兜底——后端加了新等级时前端不至于渲染空白。 */
+export function retentionClassLabel(value: string): string {
+  return RETENTION_CLASS_LABEL[value] ?? value
 }
 
 /** 未知状态兜底——后端加了新状态时前端不至于渲染空白。 */
