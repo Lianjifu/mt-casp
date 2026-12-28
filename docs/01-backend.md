@@ -1165,7 +1165,7 @@ GET    /api/v1/jobs/{job_id}/result         结构化解析结果
 
 ```
 POST   /api/v1/batches                      创建批次（异步分片生成 job）
-GET    /api/v1/batches?project_id=          批次列表
+GET    /api/v1/batches?project_id=&status=   批次列表（status 支持 CREATING/RUNNING/DONE/FAILED/CANCELLED）
 GET    /api/v1/batches/{batch_id}           批次详情（含分片状态分布）
 GET    /api/v1/batches/{batch_id}/jobs      批次内任务（分页）
 POST   /api/v1/batches/{batch_id}/cancel   批量取消

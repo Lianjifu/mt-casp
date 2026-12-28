@@ -406,7 +406,8 @@ def list_audit_logs(
         tenant_id=tenant_id,
         action=action,
         after=(after.created_at, after.id) if after else None,
-        limit=size,
+        # **多取一条**——靠它判断还有没有下一页
+        limit=size + 1,
     )
     items = [
         AuditLogResponse(

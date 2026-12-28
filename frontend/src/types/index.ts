@@ -111,7 +111,7 @@ export const FAILURE_CATEGORIES = [
 export type FailureCategory = (typeof FAILURE_CATEGORIES)[number]
 
 /** 批次状态。 */
-export const BATCH_STATUSES = ['CREATING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'] as const
+export const BATCH_STATUSES = ['CREATING', 'RUNNING', 'DONE', 'FAILED', 'CANCELLED'] as const
 export type BatchStatus = (typeof BATCH_STATUSES)[number]
 
 /** 保留策略。 */

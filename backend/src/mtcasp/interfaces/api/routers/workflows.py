@@ -101,7 +101,8 @@ def list_workflows(
         project_id=project_id,
         project_ids=visible,
         after=_after(cursor),
-        limit=size,
+        # **多取一条**——靠它判断还有没有下一页
+        limit=size + 1,
     )
     items = [_to_response(session, run) for run in runs]
     page = paginate(items, size, lambda item: Cursor(created_at=item.created_at, id=item.id))

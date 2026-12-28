@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from mtcasp.application.batch_service import (
@@ -26,6 +27,7 @@ from mtcasp.infrastructure.db.catalog_repositories import (
     TemplateRepository,
 )
 from mtcasp.infrastructure.db.job_repositories import JobRepository
+from mtcasp.infrastructure.db.models import Batch as BatchModel
 from mtcasp.infrastructure.db.models import Job as JobModel
 from mtcasp.infrastructure.db.repositories import (
     MembershipRepository,
@@ -150,6 +152,40 @@ def test_create_batch_returns_creating_batch(
     assert body["max_concurrency"] == 2
 
 
+def test_batch_list_puts_newest_first_and_filters_by_status(
+    client: TestClient,
+    headers: dict[str, str],
+    workspace: dict[str, Any],
+    db_session: Session,
+) -> None:
+    """**最新的批次排在最前面，状态筛选交给后端**。"""
+    first = _create(client, headers, workspace)
+    second = _create(client, headers, workspace)
+    # **把时间戳拉开**——同一微秒里创建的两条只能按 UUID 排，那是随机的
+    db_session.execute(
+        update(BatchModel)
+        .where(BatchModel.id == uuid.UUID(first))
+        .values(created_at=datetime.now(UTC) - timedelta(minutes=5))
+    )
+    db_session.commit()
+
+    listing = client.get("/api/v1/batches", headers=headers)
+    assert listing.status_code == 200, listing.text
+    items = listing.json()["items"]
+    assert len(items) == 2
+    assert items[0]["id"] == second
+    assert items[1]["id"] == first
+
+    # **状态筛选在后端**——前端筛只能筛已加载的那一页
+    filtered = client.get("/api/v1/batches?status=CREATING", headers=headers)
+    assert filtered.status_code == 200, filtered.text
+    assert {item["id"] for item in filtered.json()["items"]} == {first, second}
+
+    empty = client.get("/api/v1/batches?status=FAILED", headers=headers)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["items"] == []
+
+
 def test_duplicate_parameter_index_is_rejected(
     client: TestClient, headers: dict[str, str], workspace: dict[str, Any]
 ) -> None:
@@ -258,6 +294,38 @@ def test_batch_status_follows_shards(
     updated = refresh_batch_status(db_session, batch_id=batch.id)
     assert updated.status == BatchStatus.RUNNING.value
     assert updated.total_count == 3
+
+
+def test_reading_batch_refreshes_counts(
+    db_session: Session, client: TestClient, headers: dict[str, str], workspace: dict[str, Any]
+) -> None:
+    """**读一次就刷新一次**——分片全跑完了，批次不能还显示"运行中"。
+
+    没有这一步的话，批次永远停在"运行中"、成功数永远是 0：
+    计数只在取消与重试时才刷新。
+    """
+    batch_id = _create(client, headers, workspace)
+    batch = BatchRepository(db_session).get_any(uuid.UUID(batch_id))
+    assert batch is not None
+    generate_shards(db_session, batch=batch)
+    db_session.commit()
+
+    # **把分片都标成成功**——模拟分片跑完
+    job_ids = [
+        shard.job_id
+        for shard in BatchJobRepository(db_session).list_for_batch(batch_id=batch.id, limit=100)
+    ]
+    db_session.execute(
+        update(JobModel).where(JobModel.id.in_(job_ids)).values(status=JobStatus.SUCCEEDED.value)
+    )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/batches/{batch_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == BatchStatus.DONE.value
+    assert body["success_count"] == 3
+    assert body["failed_count"] == 0
 
 
 # ---- 取消与重试 ----

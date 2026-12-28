@@ -10,7 +10,23 @@
  */
 
 import { DeleteOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
-import { App, Button, Card, Col, Form, Input, Radio, Row, Select, Space, Table, Typography, Upload } from 'antd'
+import {
+  App,
+  AutoComplete,
+  Button,
+  Card,
+  Col,
+  Form,
+  Input,
+  InputNumber,
+  Radio,
+  Row,
+  Select,
+  Space,
+  Table,
+  Typography,
+  Upload,
+} from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import type { UploadFile } from 'antd/es/upload/interface'
 import { useMemo, useState } from 'react'
@@ -23,6 +39,7 @@ import { useProjects } from '@/api/projects'
 import { parseTemplateSpec } from '@/api/templateSpec'
 import type { PropertySchema } from '@/components/forms/ParameterForm'
 import { FileUploader } from '@/components/files/FileUploader'
+import { ResourceSlider, type ResourceSpec } from '@/components/forms/ResourceSlider'
 import { PageHeader } from '@/components/common/PageHeader'
 import type { DraftInput } from '@/store/jobDraft'
 
@@ -126,11 +143,28 @@ export function BatchCreatePage() {
   const [dimensions, setDimensions] = useState<Dimension[]>([{ key: '', values: [] }])
   const [fileShards, setFileShards] = useState<ShardPreview[]>([])
   const [inputs, setInputs] = useState<Record<string, DraftInput>>({})
+  /** 每个分片的资源规格——**不给规格，分片排不进队列**。 */
+  const [resources, setResources] = useState<ResourceSpec>({
+    cpu_cores: 2,
+    mem_mb: 4096,
+    gpu_count: 0,
+    max_runtime_seconds: 3600,
+  })
 
   const template = (templates.data ?? []).find((item) => item.id === templateVersionId)
   const spec = parseTemplateSpec(template?.spec)
   const requiredInputs = spec.requiredInputs
   const properties = useMemo(() => spec.schema.properties ?? {}, [spec])
+
+  /** 模板声明过的参数——**照着填就不会填错名字**。 */
+  const parameterOptions = useMemo(
+    () =>
+      Object.entries(properties).map(([name, schema]) => ({
+        value: name,
+        label: schema.title ? `${name} · ${schema.title}` : name,
+      })),
+    [properties],
+  )
 
   const shards = useMemo(
     () =>
@@ -172,7 +206,14 @@ export function BatchCreatePage() {
         param_set: shards.map((shard) => ({
           index: shard.index,
           parameters: shard.parameters,
-          resource_request: {},
+          // **每个分片都要带资源规格**——空规格的分片排不进队列，
+          // 只会一直停在「等待重试」
+          resource_request: {
+            cpu_cores: resources.cpu_cores,
+            mem_mb: resources.mem_mb,
+            gpu_count: resources.gpu_count,
+            max_runtime_seconds: resources.max_runtime_seconds,
+          },
         })),
         max_concurrency: values.max_concurrency ?? 10,
         priority: values.priority ?? 100,
@@ -250,38 +291,59 @@ export function BatchCreatePage() {
 
         {mode === 'grid' ? (
           <div style={{ marginTop: 12 }}>
-            {dimensions.map((dimension, index) => (
-              <Space key={index} style={{ marginBottom: 8 }}>
-                <Input
-                  placeholder="参数名，例如 encut"
-                  style={{ width: 200 }}
-                  value={dimension.key}
-                  onChange={(event) => {
-                    const next = [...dimensions]
-                    next[index] = { ...dimension, key: event.target.value }
-                    setDimensions(next)
-                  }}
-                />
-                <Select
-                  mode="tags"
-                  placeholder="取值（回车添加）"
-                  style={{ minWidth: 320 }}
-                  value={dimension.values}
-                  onChange={(values: string[]) => {
-                    const next = [...dimensions]
-                    next[index] = { ...dimension, values }
-                    setDimensions(next)
-                  }}
-                />
-                <Button
-                  type="text"
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={dimensions.length === 1}
-                  onClick={() => setDimensions(dimensions.filter((_, i) => i !== index))}
-                />
-              </Space>
-            ))}
+            {dimensions.map((dimension, index) => {
+              const schema = dimension.key ? properties[dimension.key] : undefined
+              const declared = Boolean(dimension.key && schema)
+              return (
+                <div className="batch-dimension" key={index}>
+                  <Space size={8} wrap>
+                    <AutoComplete
+                      options={parameterOptions}
+                      placeholder="参数名，例如 encut"
+                      style={{ width: 240 }}
+                      value={dimension.key}
+                      onChange={(value) => {
+                        const next = [...dimensions]
+                        next[index] = { ...dimension, key: value }
+                        setDimensions(next)
+                      }}
+                    />
+                    <Select
+                      mode="tags"
+                      placeholder="取值（回车添加）"
+                      style={{ minWidth: 320 }}
+                      value={dimension.values}
+                      onChange={(values: string[]) => {
+                        const next = [...dimensions]
+                        next[index] = { ...dimension, values }
+                        setDimensions(next)
+                      }}
+                    />
+                    <Button
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={dimensions.length === 1}
+                      onClick={() => setDimensions(dimensions.filter((_, i) => i !== index))}
+                    />
+                  </Space>
+                  {dimension.key ? (
+                    <div className="batch-dimension__hint">
+                      {declared ? (
+                        schema?.title ?? dimension.key
+                      ) : (
+                        // **模板没声明这个参数**——提交时会被模板的校验挡下，
+                        // 提前说清楚比提交完报错强
+                        <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                          模板没有声明参数「{dimension.key}」，提交时会被校验挡下
+                        </Typography.Text>
+                      )}
+                      {schema?.description ? ` · ${schema.description}` : ''}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
             <Button
               icon={<PlusOutlined />}
               onClick={() => setDimensions([...dimensions, { key: '', values: [] }])}
@@ -312,6 +374,13 @@ export function BatchCreatePage() {
         )}
 
         <Typography.Text strong style={{ display: 'block', marginTop: 24 }}>
+          每个分片的资源规格
+        </Typography.Text>
+        <div style={{ marginTop: 8 }}>
+          <ResourceSlider value={resources} onChange={setResources} />
+        </div>
+
+        <Typography.Text strong style={{ display: 'block', marginTop: 24 }}>
           输入文件（全部分片共用）
         </Typography.Text>
         <div style={{ marginTop: 8 }}>
@@ -336,10 +405,10 @@ export function BatchCreatePage() {
             <Input placeholder="例如：encut 扫描" style={{ width: 220 }} />
           </Form.Item>
           <Form.Item name="max_concurrency" label="并发上限" initialValue={10}>
-            <Input type="number" min={1} style={{ width: 120 }} />
+            <InputNumber min={1} max={200} style={{ width: 120 }} />
           </Form.Item>
           <Form.Item name="priority" label="优先级" initialValue={100}>
-            <Input type="number" min={0} style={{ width: 120 }} />
+            <InputNumber min={0} max={1000} style={{ width: 120 }} />
           </Form.Item>
         </Form>
 

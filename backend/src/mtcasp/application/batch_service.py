@@ -296,34 +296,56 @@ def refresh_batch_status(session: Session, *, batch_id: uuid.UUID) -> Batch:
     否则两边会打架。
     """
     batches = BatchRepository(session)
-    repo = BatchJobRepository(session)
     batch = batches.get_any(batch_id)
     if batch is None:
         raise NotFoundError("批次不存在")
+    refreshed = refresh_batches(session, batches=[batch])
+    return refreshed[0]
 
-    distribution = repo.status_distribution(batch_id)
-    total = sum(distribution.values())
-    success = distribution.get(JobStatus.SUCCEEDED.value, 0)
-    failed = distribution.get(JobStatus.FAILED.value, 0)
 
-    status = batch.status
-    if batch.status == BatchStatus.CANCELLED:
-        status = BatchStatus.CANCELLED
-    elif total and success + failed >= total:
-        # 全部分片都落了终态——失败也算终态
-        status = BatchStatus.DONE if success > 0 else BatchStatus.FAILED
-    elif total:
-        status = BatchStatus.RUNNING
-    else:
-        status = BatchStatus.CREATING
+def refresh_batches(session: Session, *, batches: list[Batch]) -> list[Batch]:
+    """批量刷新批次状态与计数。
 
-    return batches.update_counts(
-        batch_id=batch_id,
-        status=status,
-        success_count=success,
-        failed_count=failed,
-        total_count=total or batch.total_count,
+    **列表页一次要刷几十个批次**——逐个查分布就是几十条 SQL，
+    这里合成一条分组查询。
+
+    **读的时候就要刷**——不然批次永远停在"运行中"：
+    分片跑完了，批次的状态与计数还是老的。
+    """
+    if not batches:
+        return []
+    distributions = BatchJobRepository(session).status_distributions(
+        [batch.id for batch in batches]
     )
+    repo = BatchRepository(session)
+    refreshed: list[Batch] = []
+    for batch in batches:
+        distribution = distributions.get(batch.id, {})
+        total = sum(distribution.values())
+        success = distribution.get(JobStatus.SUCCEEDED.value, 0)
+        failed = distribution.get(JobStatus.FAILED.value, 0)
+
+        status = batch.status
+        if batch.status == BatchStatus.CANCELLED:
+            status = BatchStatus.CANCELLED
+        elif total and success + failed >= total:
+            # 全部分片都落了终态——失败也算终态
+            status = BatchStatus.DONE if success > 0 else BatchStatus.FAILED
+        elif total:
+            status = BatchStatus.RUNNING
+        else:
+            status = BatchStatus.CREATING
+
+        refreshed.append(
+            repo.update_counts(
+                batch_id=batch.id,
+                status=status,
+                success_count=success,
+                failed_count=failed,
+                total_count=total or batch.total_count,
+            )
+        )
+    return refreshed
 
 
 def export_failures_csv(session: Session, *, batch_id: uuid.UUID) -> str:

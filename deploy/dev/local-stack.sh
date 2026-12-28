@@ -207,6 +207,10 @@ do_up() {
     --env-out "$RUN_DIR/executor.env"
 
   log "起 Executor（假 Slurm 驱动）…"
+  # **先把旧的停掉**——注册集群会换发 Executor 令牌，
+  # 老进程还攥着旧令牌，心跳被判 401，集群随即变成"不健康"，
+  # 之后所有作业都派不出去（表现为作业一直停在"等待重试"）
+  stop_process executor
   # shellcheck disable=SC1091
   set -a && source "$RUN_DIR/executor.env" && set +a
   export FAKE_SLURM_STATE="$FAKE_SLURM_STATE"

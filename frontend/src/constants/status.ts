@@ -44,7 +44,7 @@ export const SESSION_STATUS_META: Record<string, StatusMeta> = {
 export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
   CREATING: { label: '生成中', color: 'processing' },
   RUNNING: { label: '运行中', color: 'processing', pulsing: true },
-  COMPLETED: { label: '已完成', color: 'success' },
+  DONE: { label: '已完成', color: 'success' },
   FAILED: { label: '失败', color: 'error' },
   CANCELLED: { label: '已取消', color: 'warning' },
 }

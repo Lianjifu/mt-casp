@@ -10,6 +10,7 @@ export type BatchShardInput = Schemas['BatchShardInput']
 
 export type BatchListParams = {
   project_id?: string
+  status?: string
   cursor?: string
   limit?: number
 }
@@ -70,6 +71,15 @@ export function useBatch(batchId: string | undefined) {
     queryFn: () => fetchBatch(batchId as string),
     enabled: Boolean(batchId),
     staleTime: 3_000,
+    // **批次在跑的时候状态一直在变**——分片在后台生成，
+    // 页面不刷新就停在"生成中"
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const status = query.state.data?.status
+      return status === 'RUNNING' || status === 'CREATING' ? 5_000 : false
+    },
   })
 }
 
@@ -88,6 +98,14 @@ export function useBatchSummary(batchId: string | undefined) {
     queryFn: () => fetchBatchSummary(batchId as string),
     enabled: Boolean(batchId),
     staleTime: 5_000,
+    // 汇总跟着批次一起走——成功/失败数是它最关心的
+    refetchInterval: (query) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return false
+      }
+      const status = query.state.data?.status
+      return status === 'RUNNING' || status === 'CREATING' ? 5_000 : false
+    },
   })
 }
 

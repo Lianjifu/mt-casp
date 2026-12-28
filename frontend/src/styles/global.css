@@ -1434,3 +1434,19 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- 批量计算：参数维度 ----
+ *
+ * **一行一个维度**——参数名 + 取值 + 说明，
+ * 说明里写清这个参数在模板里是什么，填错时也提醒一句。
+ */
+.batch-dimension {
+  padding: var(--sp-2) 0;
+  border-bottom: 1px dashed var(--border-subtle);
+}
+
+.batch-dimension__hint {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}

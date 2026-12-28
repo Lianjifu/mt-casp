@@ -31,7 +31,16 @@ import { LoadMore } from '@/components/common/LoadMore'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
 import { StatusTag } from '@/components/common/StatusTag'
+import { failureCategoryLabel, jobStatusMeta } from '@/constants/status'
 import { JOB_STATUSES, type JobStatus } from '@/types'
+
+/** 分片表的快捷筛选——**失败与运行中是最常问的两个**。 */
+const SHARD_QUICK_FILTERS: { label: string; status: JobStatus | undefined }[] = [
+  { label: '全部', status: undefined },
+  { label: '失败', status: 'FAILED' },
+  { label: '运行中', status: 'RUNNING' },
+  { label: '排队中', status: 'QUEUED' },
+]
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -51,9 +60,14 @@ export function BatchDetailPage() {
   const retryFailed = useRetryFailedBatchJobs(batchId)
   const [shardStatus, setShardStatus] = useState<JobStatus | undefined>()
 
+  // **批次还在跑就轮询**——分片在后台生成，状态一直在变
+  const batchActive = batch.data?.status === 'RUNNING' || batch.data?.status === 'CREATING'
+
   const shards = useCursorPage<Schemas['BatchJobResponse']>(`/api/v1/batches/${batchId}/jobs`, {
     limit: 50,
     enabled: Boolean(batchId),
+    // **分片在后台生成**——批次在跑的时候列表要跟着走
+    pollInterval: batchActive ? 5_000 : 15_000,
   })
 
   const shardItems = shards.items
@@ -143,7 +157,8 @@ export function BatchDetailPage() {
         }
         return (
           <span className="tabular">
-            {duration < 60 ? `${duration} 秒` : `${(duration / 60).toFixed(1)} 分钟`}
+            {/* **秒数取整**——16.019952 秒没人看得下去 */}
+            {duration < 60 ? `${Math.round(duration)} 秒` : `${(duration / 60).toFixed(1)} 分钟`}
           </span>
         )
       },
@@ -172,7 +187,7 @@ export function BatchDetailPage() {
             ) : null}
             {record.error_code ? (
               <Tag color="error" style={{ fontSize: 11 }}>
-                {record.error_code}
+                {failureCategoryLabel(record.error_code)}
               </Tag>
             ) : null}
           </Space>
@@ -188,7 +203,12 @@ export function BatchDetailPage() {
 
   return (
     <Page
-      title={batch.data?.name ?? '批次详情'}
+      title={
+        <Space>
+          {batch.data?.name ?? '批次详情'}
+          {batch.data ? <StatusTag status={batch.data.status} kind="batch" /> : null}
+        </Space>
+      }
       description={batch.data ? `共 ${batch.data.total_count} 个分片` : '加载中…'}
       actions={
         <Space wrap>
@@ -247,38 +267,28 @@ export function BatchDetailPage() {
         </Space>
       }
     >
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={12} lg={4}>
-          <StatCard title="总数" value={data?.total ?? batch.data?.total_count ?? 0} suffix="个" />
-        </Col>
-        <Col xs={12} lg={4}>
-          <StatCard
-            title="成功"
-            value={data?.succeeded ?? 0}
-            suffix="个"
-            valueStyle={{ color: 'var(--success)' }}
-          />
-        </Col>
-        <Col xs={12} lg={4}>
-          <StatCard
-            title="失败"
-            value={data?.failed ?? 0}
-            suffix="个"
-            valueStyle={{ color: 'var(--danger)' }}
-          />
-        </Col>
-        <Col xs={12} lg={4}>
-          <StatCard title="未完成" value={data?.unfinished ?? 0} suffix="个" />
-        </Col>
-        <Col xs={12} lg={8}>
-          <StatCard
-            title="产物"
-            value={data ? formatBytes(data.artifact_bytes) : '—'}
-            suffix={data ? `${data.artifact_count} 个` : undefined}
-            hint={`进度 ${percent}%`}
-          />
-        </Col>
-      </Row>
+      <div className="job-stats">
+        <StatCard title="总数" value={data?.total ?? batch.data?.total_count ?? 0} suffix="个" />
+        <StatCard
+          title="成功"
+          value={data?.succeeded ?? 0}
+          suffix="个"
+          valueStyle={{ color: 'var(--success)' }}
+        />
+        <StatCard
+          title="失败"
+          value={data?.failed ?? 0}
+          suffix="个"
+          valueStyle={{ color: 'var(--danger)' }}
+        />
+        <StatCard title="未完成" value={data?.unfinished ?? 0} suffix="个" />
+        <StatCard
+          title="产物"
+          value={data ? formatBytes(data.artifact_bytes) : '—'}
+          suffix={data ? `${data.artifact_count} 个` : undefined}
+          hint={`进度 ${percent}%`}
+        />
+      </div>
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={24} lg={10}>
@@ -296,7 +306,8 @@ export function BatchDetailPage() {
                       radius: ['42%', '68%'],
                       center: ['50%', '45%'],
                       data: Object.entries(statusDistribution).map(([status, count]) => ({
-                        name: status,
+                        // **饼图上写中文**——枚举值用户得自己翻译
+                        name: jobStatusMeta(status).label,
                         value: count,
                       })),
                     },
@@ -312,7 +323,7 @@ export function BatchDetailPage() {
             <Space wrap style={{ marginTop: 12 }}>
               {Object.entries(statusDistribution).map(([status, count]) => (
                 <Tag key={status} color="blue">
-                  {status}：{String(count)}
+                  {jobStatusMeta(status).label}：{String(count)}
                 </Tag>
               ))}
               {Object.keys(statusDistribution).length === 0 ? (
@@ -323,22 +334,34 @@ export function BatchDetailPage() {
         </Col>
       </Row>
 
-      <Card
-        size="small"
-        className="app-card"
-        title="分片作业"
-        extra={
-          <Select
-            allowClear
-            placeholder="全部状态"
-            style={{ width: 160 }}
-            size="small"
-            value={shardStatus}
-            onChange={setShardStatus}
-            options={JOB_STATUSES.map((item) => ({ value: item, label: item }))}
-          />
-        }
-      >
+      <Card size="small" className="app-card" title="分片作业">
+        <div className="filter-bar" style={{ marginBottom: 8 }}>
+          <Space size={6} wrap>
+            {/* **快捷筛选**——用户找分片一般就两种："哪些失败了"和"哪些还在跑" */}
+            {SHARD_QUICK_FILTERS.map((item) => (
+              <Button
+                key={item.label}
+                size="small"
+                type={shardStatus === item.status ? 'primary' : 'default'}
+                onClick={() => setShardStatus(item.status)}
+              >
+                {item.label}
+              </Button>
+            ))}
+            <Select
+              allowClear
+              placeholder="按状态精确筛选"
+              style={{ width: 180 }}
+              size="small"
+              value={shardStatus}
+              onChange={setShardStatus}
+              options={JOB_STATUSES.map((item) => ({
+                value: item,
+                label: jobStatusMeta(item).label,
+              }))}
+            />
+          </Space>
+        </div>
         <Table
           size="small"
           rowKey="parameter_index"

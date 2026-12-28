@@ -26,11 +26,13 @@ from mtcasp.application.batch_service import (
     export_failures_csv,
     export_results_archive,
     refresh_batch_status,
+    refresh_batches,
     retry_failed_shards,
     summarize_batch,
 )
 from mtcasp.application.job_service import JobInput
 from mtcasp.domain.batch.sharding import ShardingError
+from mtcasp.domain.enums import BatchStatus
 from mtcasp.domain.tenant.rbac import Capability
 from mtcasp.infrastructure.db.batch_repositories import BatchJobRepository, BatchRepository
 from mtcasp.infrastructure.db.job_repositories import JobRepository
@@ -111,6 +113,7 @@ def list_batches(
     session: DbSession,
     ctx: TenantCtx,
     project_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, ge=1),
 ) -> Page[BatchResponse]:
@@ -126,11 +129,25 @@ def list_batches(
         tenant_id=ctx.tenant_id,
         project_id=project_id,
         project_ids=visible,
+        status=status,
         after=_after(cursor),
-        limit=size,
+        # **多取一条**——`paginate` 靠它判断还有没有下一页，
+        # 少取一条的话游标永远是空的，第二个批次就再也加载不出来
+        limit=size + 1,
     )
-    repo = BatchJobRepository(session)
-    items = [_to_response(batch, repo.status_distribution(batch.id)) for batch in batches]
+    # **读的时候刷新活跃批次**——分片跑完了，批次的状态与计数不能还停在原地
+    active = [
+        batch
+        for batch in batches
+        if batch.status in (BatchStatus.CREATING, BatchStatus.RUNNING)
+    ]
+    if active:
+        refreshed = {batch.id: batch for batch in refresh_batches(session, batches=active)}
+        batches = [refreshed.get(batch.id, batch) for batch in batches]
+    distributions = BatchJobRepository(session).status_distributions(
+        [batch.id for batch in batches]
+    )
+    items = [_to_response(batch, distributions.get(batch.id, {})) for batch in batches]
     page = paginate(items, size, lambda item: Cursor(created_at=item.created_at, id=item.id))
     return Page[BatchResponse](items=page.items, next_cursor=page.next_cursor)
 
@@ -143,7 +160,10 @@ def get_batch(
 ) -> BatchResponse:
     """批次详情（含分片状态分布）。"""
     batch = _load(session, ctx, batch_id)
+    # **读的时候刷新计数**——分片跑完了，批次不能还显示"运行中"
+    batch = refresh_batch_status(session, batch_id=batch_id)
     distribution = BatchJobRepository(session).status_distribution(batch_id)
+    session.commit()
     return _to_response(batch, distribution)
 
 
@@ -161,7 +181,9 @@ def list_batch_jobs(
     shards = BatchJobRepository(session).list_for_batch(
         batch_id=batch.id,
         after=_after(cursor),
-        limit=size,
+        # **多取一条**——靠它判断还有没有下一页，
+        # 少取一条的话游标永远是空的，第二个分片就再也加载不出来
+        limit=size + 1,
     )
     jobs = JobRepository(session)
     items: list[BatchJobResponse] = []

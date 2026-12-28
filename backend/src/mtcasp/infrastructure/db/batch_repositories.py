@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -112,10 +113,11 @@ class BatchRepository:
         tenant_id: uuid.UUID,
         project_id: uuid.UUID | None = None,
         project_ids: list[uuid.UUID] | None = None,
+        status: str | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = 50,
     ) -> list[Batch]:
-        """按 (created_at, id) 游标翻页。
+        """按 (created_at, id) 游标翻页，**最新的批次在最前面**。
 
         ``project_ids`` 是**可见项目**——列表只返回看得见的批次。
         """
@@ -126,13 +128,16 @@ class BatchRepository:
             if not project_ids:
                 return []
             stmt = stmt.where(BatchModel.project_id.in_(project_ids))
+        if status is not None:
+            stmt = stmt.where(BatchModel.status == status)
         if after is not None:
+            # **倒序翻页**——游标之后的东西都比它更旧，所以比较符是「小于」
             created_at, batch_id = after
             stmt = stmt.where(
-                (BatchModel.created_at > created_at)
-                | ((BatchModel.created_at == created_at) & (BatchModel.id > batch_id))
+                (BatchModel.created_at < created_at)
+                | ((BatchModel.created_at == created_at) & (BatchModel.id < batch_id))
             )
-        stmt = stmt.order_by(BatchModel.created_at, BatchModel.id).limit(limit)
+        stmt = stmt.order_by(BatchModel.created_at.desc(), BatchModel.id.desc()).limit(limit)
         models = self._session.execute(stmt).scalars().all()
         return [_to_batch(model) for model in models]
 
@@ -242,6 +247,26 @@ class BatchJobRepository:
             .group_by(JobModel.status)
         )
         return {str(status): int(count) for status, count in self._session.execute(stmt).all()}
+
+    def status_distributions(
+        self, batch_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, int]]:
+        """多个批次的分片状态分布——**一条分组查询搞定**。
+
+        列表页一次要刷几十个批次，逐个查就是几十条 SQL。
+        """
+        if not batch_ids:
+            return {}
+        stmt = (
+            select(BatchJobModel.batch_id, JobModel.status, func.count(JobModel.id))
+            .join(JobModel, BatchJobModel.job_id == JobModel.id)
+            .where(BatchJobModel.batch_id.in_(batch_ids))
+            .group_by(BatchJobModel.batch_id, JobModel.status)
+        )
+        result: dict[uuid.UUID, dict[str, int]] = {}
+        for batch_id, status, count in self._session.execute(stmt).all():
+            result.setdefault(batch_id, {})[str(status)] = int(count)
+        return result
 
 
 def _rowcount(result: object) -> int:

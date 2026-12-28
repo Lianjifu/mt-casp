@@ -132,7 +132,8 @@ def search_artifacts(
         filename_contains=q,
         created_after=created_after,
         created_before=created_before,
-        limit=size,
+        # **多取一条**——靠它判断还有没有下一页
+        limit=size + 1,
     )
     page = paginate(records, size, lambda record: record)
     return Page[ArtifactResponse](
