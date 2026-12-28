@@ -598,3 +598,268 @@ body {
   font-size: 15px;
 }
 
+
+/* ---- 文件管理器：云盘式的图标与条目 ----
+ *
+ * **图标用 CSS 画，不用图标字体**——云盘里那个蓝色文件夹是识别度最高的
+ * 一眼就能认出的东西，图标字体拼不出来。
+ * 暗色下文件夹保持蓝色：蓝色是"目录"的语义色，不该跟着主题变。
+ */
+.file-icon {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.file-icon--folder::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 6px;
+  border-radius: 3px 4px 0 0;
+  background: var(--file-folder-tab);
+}
+
+.file-icon--folder::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 100%;
+  height: calc(100% - 4px);
+  border-radius: 3px 6px 6px 6px;
+  background: var(--file-folder-body);
+  box-shadow: var(--shadow-xs);
+}
+
+.file-icon--file::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-raised);
+  /* **压在字上面会盖住那几行**——页是 ::after，字是 ::before，
+     ::after 在树里靠后，不给 z-index 就把字盖了 */
+  z-index: 0;
+}
+
+/* 文件页上的那几行字——**没有它就是一块空白方块，看不出是文件** */
+.file-icon--file::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 8px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--file-page-line);
+  box-shadow: 0 5px 0 var(--file-page-line), 0 10px 0 var(--file-page-line);
+  z-index: 1;
+}
+
+/* ---- 条目行 ---- */
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  cursor: default;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.file-row:hover {
+  background: var(--surface-hover);
+}
+
+.file-row--selected {
+  background: var(--brand-50);
+}
+
+[data-theme='dark'] .file-row--selected {
+  background: rgba(96, 165, 250, 0.12);
+}
+
+.file-row__name {
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row__meta {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+/* **列宽与表头一致**——表头和行对不齐，看数就得自己换算 */
+.file-row__tail {
+  width: 130px;
+  flex-shrink: 0;
+}
+
+.file-row__meta--size {
+  width: 110px;
+  margin-left: auto;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.file-row__meta--time {
+  width: 170px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ---- 表头（可排序） ---- */
+.file-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.file-head__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.file-head__sort:hover {
+  color: var(--text-primary);
+}
+
+.file-head__sort--name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.file-head__sort--size {
+  width: 110px;
+  margin-left: auto;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.file-head__sort--time {
+  width: 170px;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+/* ---- 网格视图的卡片 ---- */
+.file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+}
+
+.file-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  cursor: default;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.file-card:hover {
+  background: var(--surface-hover);
+}
+
+.file-card--selected {
+  background: var(--brand-50);
+  border-color: var(--brand-100);
+}
+
+[data-theme='dark'] .file-card--selected {
+  background: rgba(96, 165, 250, 0.12);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.file-card__name {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  text-align: center;
+  word-break: break-all;
+  max-width: 100%;
+}
+
+/* ---- 批量操作条 ---- */
+.file-bulkbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-2);
+  border: 1px solid var(--brand-100);
+  border-radius: var(--radius-md);
+  background: var(--brand-50);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+[data-theme='dark'] .file-bulkbar {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: rgba(96, 165, 250, 0.12);
+}
+
+/* ---- 文件管理：窄屏 ----
+ *
+ * **窄屏下目录树让位**——树固定 220px，手机上内容区只剩一百多像素，
+ * 文件名被挤到换行。面包屑本来就能往上走，树在窄屏是多余的。
+ */
+.file-layout {
+  display: flex;
+  gap: var(--sp-4);
+  align-items: flex-start;
+}
+
+.file-layout__tree {
+  width: 220px;
+  flex-shrink: 0;
+}
+
+.file-layout__main {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 991px) {
+  .file-layout {
+    flex-direction: column;
+  }
+
+  .file-layout__tree {
+    display: none;
+  }
+
+  /* **大小与时间列让位**——手机上只留名字与操作 */
+  .file-row__meta--size,
+  .file-row__meta--time,
+  .file-row__tail,
+  .file-head__sort--size,
+  .file-head__sort--time {
+    display: none;
+  }
+}
