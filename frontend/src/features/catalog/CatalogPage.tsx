@@ -17,7 +17,7 @@
 
 import { SearchOutlined } from '@ant-design/icons'
 import { useQueries } from '@tanstack/react-query'
-import { Button, Card, Input, Select, Space, Tag, Typography } from 'antd'
+import { Button, Card, Input, Select, Space, Tag, Tooltip, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -301,8 +301,24 @@ export function CatalogPage() {
                             {counts.versions.get(application.id) ?? 0} 个版本 ·{' '}
                             {counts.templateCount.get(application.id) ?? 0} 个模板
                           </Typography.Text>
+                        </div>
+                        {/*
+                         **按钮占满整行**——卡片的主要动作只有一个
+                         （拿这个软件去跑作业），挤在角落里会看不见。
+                         不可用时也要留着并说明原因，不能悄悄消失。
+                         */}
+                        <Tooltip
+                          title={
+                            !application.licensed
+                              ? `当前租户还没有 ${application.name} 的许可`
+                              : !usable
+                                ? '这个软件还没有可用的模板'
+                                : undefined
+                          }
+                        >
                           <Button
-                            size="small"
+                            block
+                            className="sw-card__action"
                             type="primary"
                             disabled={!usable || !application.licensed}
                             onClick={() =>
@@ -311,7 +327,7 @@ export function CatalogPage() {
                           >
                             新建作业
                           </Button>
-                        </div>
+                        </Tooltip>
                       </div>
                     </div>
                   )

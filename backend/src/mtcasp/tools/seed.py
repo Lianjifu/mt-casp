@@ -23,6 +23,7 @@ from mtcasp.domain.enums import ProjectRole, TenantRole
 from mtcasp.domain.errors import NotFoundError
 from mtcasp.infrastructure.db.catalog_repositories import (
     ApplicationRepository,
+    SoftwareGrantRepository,
     TemplateRepository,
 )
 from mtcasp.infrastructure.db.engine import session_scope
@@ -169,7 +170,12 @@ def _seed(
 
     if example_software:
         _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
-        _seed_simulation_software(session, solver_path=solver_path)
+        _seed_simulation_software(
+            session,
+            solver_path=solver_path,
+            tenant_id=tenant.id,
+            granted_by=user.id,
+        )
 
     _seed_demo_knowledge_base(session, tenant_id=tenant.id, created_by=user.id)
 
@@ -414,14 +420,24 @@ _SIMULATION_SOFTWARE: tuple[tuple[str, str, str, str, str, str, str, str, dict[s
 )
 
 
-def _seed_simulation_software(session: Session, *, solver_path: str) -> None:
+def _seed_simulation_software(
+    session: Session,
+    *,
+    solver_path: str,
+    tenant_id: uuid.UUID,
+    granted_by: uuid.UUID,
+) -> None:
     """建一批仿真软件与模板（幂等）。
 
     **模板发布后不可原地改**——历史作业引用的模板必须保持原样，
     所以这里只在模板不存在时发布。
+
+    **商业软件也给演示租户发授权**——目录里摆着 VASP 却不让跑，
+    演示就成了摆设；真实部署里授权由管理后台签发。
     """
     applications = ApplicationRepository(session)
     templates = TemplateRepository(session)
+    grants = SoftwareGrantRepository(session)
 
     for slug, name, category, vendor, license_type, version, module, template_name, properties in (
         _SIMULATION_SOFTWARE
@@ -435,6 +451,16 @@ def _seed_simulation_software(session: Session, *, solver_path: str) -> None:
                 vendor=vendor,
                 license_type=license_type,
                 license_note=None if license_type != "COMMERCIAL" else "商业软件，需要单独授权",
+            )
+
+        if license_type == "COMMERCIAL" and not grants.has_grant(
+            tenant_id=tenant_id, application_id=application.id
+        ):
+            grants.grant(
+                tenant_id=tenant_id,
+                application_id=application.id,
+                granted_by=granted_by,
+                license_note="演示租户授权",
             )
 
         versions = applications.list_versions(application.id)

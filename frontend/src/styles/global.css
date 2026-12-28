@@ -1624,6 +1624,11 @@ body {
   border-top: 1px solid var(--border-subtle);
 }
 
+/* **主动作占满整行**——卡片就一个动作，别挤在角落里 */
+.sw-card__action {
+  margin-top: var(--sp-1);
+}
+
 /* ---- 软件详情 ----
  *
  * **顶部一个封面块**——分类色 + 图标 + 厂商与许可，
