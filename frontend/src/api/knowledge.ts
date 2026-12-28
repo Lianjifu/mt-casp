@@ -29,6 +29,14 @@ export interface KnowledgeDocument {
   created_at: string | null
 }
 
+export interface KnowledgeChunk {
+  id: string
+  document_id: string
+  ordinal: number
+  content: string
+  char_count: number
+}
+
 export interface KnowledgeHit {
   chunk_id: string
   document_id: string
@@ -84,6 +92,13 @@ export function searchKnowledgeBase(kbId: string, q: string, limit = 10) {
   return api.get<KnowledgeHit[]>(`/api/v1/knowledge-bases/${kbId}/search`, {
     query: { q, limit },
   })
+}
+
+/** 取文档的切片——用来展示"这份文档是怎么被切开的"。 */
+export function fetchDocumentChunks(kbId: string, documentId: string) {
+  return api.get<KnowledgeChunk[]>(
+    `/api/v1/knowledge-bases/${kbId}/documents/${documentId}/chunks`,
+  )
 }
 
 /**
@@ -210,6 +225,36 @@ export function useUploadKnowledgeDocument(kbId: string | undefined) {
       uploadKnowledgeDocument(kbId as string, input.filename, input.file),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.knowledgeBase(kbId ?? '') })
+    },
+  })
+}
+
+/** 文档的切片——详情页的"查看切片"用。 */
+export function useDocumentChunks(kbId: string | undefined, documentId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.knowledgeBase(kbId ?? ''), 'chunks', documentId ?? ''],
+    queryFn: () => fetchDocumentChunks(kbId as string, documentId as string),
+    enabled: Boolean(kbId) && Boolean(documentId),
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * 按 id 改知识库。
+ *
+ * **列表页一次要改好几个库**——hook 形式的 `useUpdateKnowledgeBase(kbId)`
+ * 把 id 绑死在 hook 上，列表里没法逐个用，所以这里让 id 走参数。
+ */
+export function useUpdateAnyKnowledgeBase() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      kbId: string
+      payload: { name?: string; description?: string; status?: string }
+    }) => updateKnowledgeBase(input.kbId, input.payload),
+    onSuccess: (_result, input) => {
+      void client.invalidateQueries({ queryKey: queryKeys.knowledgeBase(input.kbId) })
+      void client.invalidateQueries({ queryKey: queryKeys.knowledgeBases() })
     },
   })
 }

@@ -143,6 +143,50 @@ def test_create_document_chunks_content(client: TestClient, workspace: dict[str,
     assert len(listing.json()["items"]) == 1
 
 
+def test_list_document_chunks_returns_ordered_blocks(
+    client: TestClient, workspace: dict[str, Any]
+) -> None:
+    """切片要能按顺序取出来——用户就是靠它看文档被怎么切开的。"""
+    base = _create_base(client, workspace)
+    headers = _login(client, "admin@example.com", workspace["tenant_id"])
+    content = "第一段讲收敛判据。" + "细节内容。" * 120 + "第二段讲时间步长。"
+
+    created = client.post(
+        f"/api/v1/knowledge-bases/{base['id']}/documents",
+        json={"title": "求解器说明", "content": content},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    document = created.json()
+    assert document["chunk_count"] >= 2
+
+    response = client.get(
+        f"/api/v1/knowledge-bases/{base['id']}/documents/{document['id']}/chunks",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    chunks = response.json()
+    assert len(chunks) == document["chunk_count"]
+    assert [chunk["ordinal"] for chunk in chunks] == list(range(len(chunks)))
+    assert all(chunk["char_count"] == len(chunk["content"]) for chunk in chunks)
+    # **切片拼回去要等于原文**——切分不能吞内容
+    assert "".join(chunk["content"] for chunk in chunks).replace(" ", "") == content.replace(
+        " ", ""
+    )
+
+
+def test_list_document_chunks_of_unknown_document_returns_404(
+    client: TestClient, workspace: dict[str, Any]
+) -> None:
+    base = _create_base(client, workspace)
+    headers = _login(client, "admin@example.com", workspace["tenant_id"])
+    response = client.get(
+        f"/api/v1/knowledge-bases/{base['id']}/documents/{uuid.uuid4()}/chunks",
+        headers=headers,
+    )
+    assert response.status_code == 404, response.text
+
+
 def test_empty_document_is_rejected(client: TestClient, workspace: dict[str, Any]) -> None:
     base = _create_base(client, workspace)
     headers = _login(client, "admin@example.com", workspace["tenant_id"])

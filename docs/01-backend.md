@@ -1232,6 +1232,7 @@ GET    /api/v1/knowledge-bases/{id}/documents?cursor=  文档列表
 POST   /api/v1/knowledge-bases/{id}/documents  录入文档（标题 + 正文）
 POST   /api/v1/knowledge-bases/{id}/documents/upload  上传文档（txt/md）
 DELETE /api/v1/knowledge-bases/{id}/documents/{doc_id}  删除文档
+GET    /api/v1/knowledge-bases/{id}/documents/{doc_id}/chunks  文档的切片（看它被怎么切开）
 GET    /api/v1/knowledge-bases/{id}/search?q=&limit=     检索
 ```
 

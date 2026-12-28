@@ -863,3 +863,358 @@ body {
     display: none;
   }
 }
+
+/* ---- 知识库 ----
+ *
+ * **卡片墙而不是表格**——知识库通常只有几个，用户找的是"哪个库装了什么"。
+ * 封面色由标识哈希决定，同一个库每次进来颜色都一样。
+ */
+.kb-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.kb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-4);
+}
+
+.kb-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-raised);
+  transition: box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.kb-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.kb-card__cover {
+  position: relative;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  padding: var(--sp-3);
+}
+
+.kb-card__cover-icon {
+  font-size: 30px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.kb-card__menu {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+}
+
+.kb-card__menu-button {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+.kb-card__menu-button:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+}
+
+.kb-card__body {
+  padding: var(--sp-3);
+}
+
+.kb-card__title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-card__title:hover {
+  color: var(--brand-600);
+}
+
+.kb-card__desc {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  /* **描述只给两行**——卡片高度一致，扫视才整齐 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: calc(var(--fs-sm) * 1.6 * 2);
+}
+
+.kb-card__meta {
+  margin-top: var(--sp-3);
+}
+
+/* ---- 知识库信息卡 ---- */
+.kb-info {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.kb-info__cover {
+  width: 96px;
+  min-height: 96px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  color: rgba(255, 255, 255, 0.92);
+  flex-shrink: 0;
+}
+
+.kb-info__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.kb-info__desc {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.kb-info__stats {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+.kb-info__stats b {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.kb-info__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* ---- 分区 ---- */
+.kb-section {
+  margin-bottom: var(--sp-5);
+}
+
+.kb-section__title {
+  margin: 0 0 var(--sp-3) 0 !important;
+}
+
+/* ---- 检索命中 ---- */
+.kb-hits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.kb-hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.kb-hit:hover {
+  border-color: var(--brand-100);
+  background: var(--surface-hover);
+}
+
+.kb-hit__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.kb-hit__title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.kb-hit__snippet {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.kb-hit__mark {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* ---- 文档清单 ---- */
+.kb-docs {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+
+.kb-docs__head,
+.kb-doc {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.kb-docs__head {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kb-doc {
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.kb-doc:last-child {
+  border-bottom: none;
+}
+
+.kb-doc:hover {
+  background: var(--surface-hover);
+}
+
+.kb-doc__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.kb-doc__title {
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-doc__filename {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-docs__icon-space {
+  width: 34px;
+  flex-shrink: 0;
+}
+
+.kb-docs__col-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.kb-docs__col-source {
+  width: 80px;
+  flex-shrink: 0;
+}
+
+.kb-docs__col-size {
+  width: 90px;
+  text-align: right;
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.kb-docs__col-chunks {
+  width: 60px;
+  text-align: right;
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.kb-docs__col-actions {
+  width: 40px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ---- 切片 ---- */
+.kb-chunks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.kb-chunk {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.kb-chunk__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-sunken);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kb-chunk__content {
+  padding: var(--sp-3);
+  font-size: var(--fs-sm);
+  line-height: 1.8;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 991px) {
+  /* **窄屏上只留标题与操作**——列挤在一起谁也看不清 */
+  .kb-docs__col-source,
+  .kb-docs__col-size,
+  .kb-docs__col-chunks {
+    display: none;
+  }
+
+  .kb-info {
+    flex-direction: column;
+  }
+
+  .kb-info__cover {
+    width: 100%;
+    min-height: 64px;
+  }
+
+  .kb-info__actions {
+    flex-direction: row;
+  }
+}

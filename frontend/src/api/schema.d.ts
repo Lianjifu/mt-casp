@@ -1876,6 +1876,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Document Chunks
+         * @description 文档的切片列表。
+         *
+         *     **切片是知识库的最小单位**——用户要能看见文档被怎么切开的，
+         *     检索命中的是哪一块也得对得上。看不到切片，检索结果就是黑盒。
+         */
+        get: operations["list_document_chunks_api_v1_knowledge_bases__knowledge_base_id__documents__document_id__chunks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/knowledge-bases/{knowledge_base_id}/documents/upload": {
         parameters: {
             query?: never;
@@ -3479,6 +3502,31 @@ export interface components {
             description?: string | null;
             /** Status */
             status?: string | null;
+        };
+        /**
+         * KnowledgeChunkResponse
+         * @description 文档的一块切片。
+         */
+        KnowledgeChunkResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Content */
+            content: string;
+            /**
+             * Char Count
+             * @default 0
+             */
+            char_count: number;
         };
         /**
          * KnowledgeDocumentCreate
@@ -8493,6 +8541,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeDocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_document_chunks_api_v1_knowledge_bases__knowledge_base_id__documents__document_id__chunks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                knowledge_base_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeChunkResponse"][];
                 };
             };
             /** @description Validation Error */

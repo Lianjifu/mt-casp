@@ -106,6 +106,17 @@ class KnowledgeDocumentResponse(BaseModel):
     created_at: datetime | None = None
 
 
+class KnowledgeChunkResponse(BaseModel):
+    """文档的一块切片。"""
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    ordinal: int
+    content: str
+    #: 切片字数——**用户要能看出这块有多大**
+    char_count: int = 0
+
+
 class KnowledgeHit(BaseModel):
     """一条检索命中。"""
 
@@ -440,6 +451,41 @@ def list_documents(
         items=[_document_response(document) for document in page.items],
         next_cursor=page.next_cursor,
     )
+
+
+@router.get(
+    "/{knowledge_base_id}/documents/{document_id}/chunks",
+    response_model=list[KnowledgeChunkResponse],
+)
+def list_document_chunks(
+    knowledge_base_id: uuid.UUID,
+    document_id: uuid.UUID,
+    session: DbSession,
+    ctx: Annotated[TenantCtx, Depends(require_capability(Capability.KNOWLEDGE_READ))],
+) -> list[KnowledgeChunkResponse]:
+    """文档的切片列表。
+
+    **切片是知识库的最小单位**——用户要能看见文档被怎么切开的，
+    检索命中的是哪一块也得对得上。看不到切片，检索结果就是黑盒。
+    """
+    _require_base(session, ctx.tenant_id, knowledge_base_id)
+    documents = KnowledgeDocumentRepository(session)
+    document = documents.get(
+        knowledge_base_id=knowledge_base_id, document_id=document_id
+    )
+    if document is None:
+        raise NotFoundError("文档不存在")
+    chunks = KnowledgeChunkRepository(session).list_for_document(document_id=document_id)
+    return [
+        KnowledgeChunkResponse(
+            id=chunk.id,
+            document_id=chunk.document_id,
+            ordinal=chunk.ordinal,
+            content=chunk.content,
+            char_count=len(chunk.content),
+        )
+        for chunk in chunks
+    ]
 
 
 @router.post(
