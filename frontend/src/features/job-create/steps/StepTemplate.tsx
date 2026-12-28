@@ -10,6 +10,7 @@ import { useState } from 'react'
 
 import { useApplications, useTemplates } from '@/api/catalog'
 import { parseTemplateSpec } from '@/api/templateSpec'
+import { licenseTypeLabel } from '@/features/catalog/catalogMeta'
 
 interface StepTemplateProps {
   value: string | null
@@ -58,7 +59,7 @@ export function StepTemplate({ value, onChange }: StepTemplateProps) {
                       }
                       description={
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {application.category} · {application.license_type}
+                          {application.category} · {licenseTypeLabel(application.license_type)}
                         </Typography.Text>
                       }
                     />

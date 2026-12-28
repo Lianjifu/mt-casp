@@ -1,13 +1,18 @@
 /**
  * 软件目录。
  *
- * **用卡片，不用表格**——软件目录是"挑一个软件来跑"，
+ * **这里是说明书，不是入口**——软件是给别的地方用的
+ * （作业新建、批量计算、工作流引擎各自选模板），
+ * 所以目录只回答"平台有什么软件、什么版本、能填哪些参数"，
+ * 不提供从这里发起作业的按钮。
+ *
+ * **用卡片，不用表格**——软件目录要能一眼扫过去，
  * 表格那几列（版本数、模板数）不如一张卡上的标签直观。
  *
  * **按物理分类分组**——平台服务的是科学计算，
  * 用户先想的是"我要做电子结构还是分子动力学"，不是"我要找哪个软件"。
  *
- * **未授权的软件显式标注**——商业软件没授权时不能让用户以为可以提交，
+ * **未授权的软件显式标注**——商业软件没授权时要标出来，
  * 也不能只靠颜色区分。
  *
  * **版本数与模板数是查出来的，不是估的**——版本列表按软件逐个拉，
@@ -17,7 +22,7 @@
 
 import { SearchOutlined } from '@ant-design/icons'
 import { useQueries } from '@tanstack/react-query'
-import { Button, Card, Input, Select, Space, Tag, Tooltip, Typography } from 'antd'
+import { Button, Card, Input, Select, Space, Tag, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -248,32 +253,35 @@ export function CatalogPage() {
               <div className="sw-grid">
                 {items.map((application) => {
                   const appTemplates = templatesByApp.get(application.id) ?? []
-                  const usable = appTemplates.find((template) => template.is_active)
                   const style = categoryStyle(application.category)
                   return (
-                    <div key={application.id} className="sw-card">
+                    <div
+                      key={application.id}
+                      className="sw-card"
+                      role="link"
+                      tabIndex={0}
+                      onClick={() => navigate(`/catalog/applications/${application.id}`)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          navigate(`/catalog/applications/${application.id}`)
+                        }
+                      }}
+                    >
                       <div className="sw-card__cover" style={{ background: style.color }}>
                         <span className="sw-card__icon">{style.icon}</span>
                         <span className="sw-card__license">{licenseTag(application.licensed)}</span>
                       </div>
                       <div className="sw-card__body">
-                        <div
-                          className="sw-card__name"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => navigate(`/catalog/applications/${application.id}`)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              navigate(`/catalog/applications/${application.id}`)
-                            }
-                          }}
-                        >
-                          {application.name}
-                        </div>
+                        <div className="sw-card__name">{application.name}</div>
                         <div className="sw-card__vendor">
                           {application.vendor ?? '—'} · {licenseTypeLabel(application.license_type)}
                         </div>
-                        {application.license_note ? (
+                        {/*
+                         **许可说明只在没授权时露出来**——
+                         已授权时这句"需要单独授权"对用户没有意义，
+                         反而和右上角的"已授权"打架。
+                         */}
+                        {application.license_note && !application.licensed ? (
                           <div className="sw-card__note">{application.license_note}</div>
                         ) : null}
                         <div className="sw-card__templates">
@@ -302,32 +310,6 @@ export function CatalogPage() {
                             {counts.templateCount.get(application.id) ?? 0} 个模板
                           </Typography.Text>
                         </div>
-                        {/*
-                         **按钮占满整行**——卡片的主要动作只有一个
-                         （拿这个软件去跑作业），挤在角落里会看不见。
-                         不可用时也要留着并说明原因，不能悄悄消失。
-                         */}
-                        <Tooltip
-                          title={
-                            !application.licensed
-                              ? `当前租户还没有 ${application.name} 的许可`
-                              : !usable
-                                ? '这个软件还没有可用的模板'
-                                : undefined
-                          }
-                        >
-                          <Button
-                            block
-                            className="sw-card__action"
-                            type="primary"
-                            disabled={!usable || !application.licensed}
-                            onClick={() =>
-                              usable && navigate(`/jobs/new?templateVersionId=${usable.id}`)
-                            }
-                          >
-                            新建作业
-                          </Button>
-                        </Tooltip>
                       </div>
                     </div>
                   )

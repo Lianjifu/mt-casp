@@ -1,5 +1,9 @@
 /**
- * 软件详情：版本、可用模板与「用此模板新建作业」。
+ * 软件详情：版本、可用模板与参数说明。
+ *
+ * **这里是说明书，不是入口**——软件是给别的地方用的
+ * （作业新建、批量计算、工作流引擎各自选模板），
+ * 所以这里只回答"这个软件能填哪些参数、跑多少核"。
  *
  * **模板的参数 Schema 要能读懂**——JSON Schema 直接贴出来没人看得下去，
  * 这里拆成"参数名 / 类型 / 必填 / 说明"的表格，
@@ -24,7 +28,7 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 
 import {
   useApplicationVersions,
@@ -123,7 +127,6 @@ function formatResourceBounds(bounds: Record<string, unknown> | undefined): stri
 
 export function ApplicationDetailPage() {
   const { applicationId = '' } = useParams()
-  const navigate = useNavigate()
   const applications = useApplications()
   const versions = useApplicationVersions(applicationId)
   const templates = useTemplates(applicationId)
@@ -236,7 +239,6 @@ export function ApplicationDetailPage() {
                 const params = parseParameters(template.spec)
                 const entryArgs = parseEntryArguments(template.spec)
                 const cpuRange = parseCpuRange(template.resource_policy)
-                const disabled = !template.is_active || !licensed
                 return (
                   <div key={template.id} className="tpl-card">
                     <div className="tpl-card__head">
@@ -282,14 +284,6 @@ export function ApplicationDetailPage() {
                     <div className="tpl-card__actions">
                       <Button size="small" onClick={() => openSchema(template)}>
                         参数说明
-                      </Button>
-                      <Button
-                        type="primary"
-                        size="small"
-                        disabled={disabled}
-                        onClick={() => navigate(`/jobs/new?templateVersionId=${template.id}`)}
-                      >
-                        用此模板新建作业
                       </Button>
                     </div>
                   </div>
