@@ -27,6 +27,7 @@ from mtcasp.application.usage_service import (
     estimate_attempt_usage,
     record_attempt_usage,
     template_no_charge_on_failure,
+    usage_attribution,
 )
 from mtcasp.domain.enums import ArtifactKind
 from mtcasp.domain.executor.entities import CommandType
@@ -372,6 +373,7 @@ def report_usage(
         )
         for item in payload.steps
     ]
+    user_id, application_id = usage_attribution(session, job)
     recorded = record_attempt_usage(
         session,
         tenant_id=job.tenant_id,
@@ -382,6 +384,8 @@ def report_usage(
         attempt_status=attempt.status.value,
         no_charge_on_failure=template_no_charge_on_failure(session, job),
         pool_id=attempt.pool_id,
+        user_id=user_id,
+        application_id=application_id,
     )
     _check_against_estimate(job=job, attempt=attempt, steps=steps)
     session.commit()

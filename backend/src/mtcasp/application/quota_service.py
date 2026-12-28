@@ -84,11 +84,38 @@ def get_quota_usage(session: Session, *, tenant_id: uuid.UUID) -> QuotaUsage:
     )
 
 
+def get_project_quota_usage(
+    session: Session, *, tenant_id: uuid.UUID, project_id: uuid.UUID
+) -> QuotaUsage:
+    """查询项目的配额视图。
+
+    **没有项目配额行就是"不限"**——项目级配额是可选的，
+    没分配不代表上限是 0，而是"没设上限"。
+    """
+    quotas = QuotaRepository(session)
+    quota = quotas.get(
+        tenant_id=tenant_id, scope_type="PROJECT", scope_id=project_id
+    )
+    reservations = ResourceReservationRepository(session)
+    usage = reservations.usage_snapshot(tenant_id, project_id=project_id)
+    active_jobs = reservations.active_job_count(tenant_id, project_id=project_id)
+    period = period_usage(
+        session, tenant_id=tenant_id, quota=quota, project_id=project_id
+    )
+    return build_quota_usage(
+        quota,
+        usage,
+        active_jobs,
+        used_core_hours_period=period["core_hours"],
+    )
+
+
 def period_usage(
     session: Session,
     *,
     tenant_id: uuid.UUID,
     quota: TenantQuota | None,
+    project_id: uuid.UUID | None = None,
 ) -> dict[str, float]:
     """配额窗口内的已用量。
 
@@ -109,6 +136,7 @@ def period_usage(
     totals = aggregate_usage(
         session,
         tenant_id=tenant_id,
+        project_id=project_id,
         period_start=start,
         period_end=end,
     )
@@ -117,6 +145,59 @@ def period_usage(
         "gpu_hours": totals["gpu_hours"],
         "mem_gb_hours": totals["mem_gb_hours"],
     }
+
+
+def _check_dimensions(
+    *,
+    quota: TenantQuota,
+    usage: dict[str, int],
+    active_jobs: int,
+    request: ReservationRequest,
+    borrow_percent: int,
+    label: str,
+) -> None:
+    """逐维度判定是否超限。
+
+    **租户级与项目级共用这一份判定**——两处各写一遍的话，
+    改了上限口径就会漂移。``label`` 只进错误消息，
+    让人一眼看出是"租户配额"还是"项目配额"卡住的。
+    """
+    concurrent_limit = quota.max_concurrent_jobs
+    if borrow_percent and concurrent_limit:
+        concurrent_limit = concurrent_limit + concurrent_limit * borrow_percent // 100
+
+    if concurrent_limit and active_jobs + 1 > concurrent_limit:
+        raise QuotaExceededError(
+            f"{label}并发任务数已达上限 ({concurrent_limit})",
+            dimension="concurrent_jobs",
+            limit=concurrent_limit,
+            used=active_jobs,
+            requested=1,
+        )
+    if quota.max_cpu_cores and usage["cpu_cores"] + request.cpu_cores > quota.max_cpu_cores:
+        raise QuotaExceededError(
+            f"{label}CPU 核数超过配额上限 ({quota.max_cpu_cores})",
+            dimension="cpu_cores",
+            limit=quota.max_cpu_cores,
+            used=usage["cpu_cores"],
+            requested=request.cpu_cores,
+        )
+    if quota.max_gpu_count and usage["gpu_count"] + request.gpu_count > quota.max_gpu_count:
+        raise QuotaExceededError(
+            f"{label}GPU 数量超过配额上限 ({quota.max_gpu_count})",
+            dimension="gpu_count",
+            limit=quota.max_gpu_count,
+            used=usage["gpu_count"],
+            requested=request.gpu_count,
+        )
+    if quota.max_mem_mb and usage["mem_mb"] + request.mem_mb > quota.max_mem_mb:
+        raise QuotaExceededError(
+            f"{label}内存超过配额上限 ({quota.max_mem_mb} MB)",
+            dimension="mem_mb",
+            limit=quota.max_mem_mb,
+            used=usage["mem_mb"],
+            requested=request.mem_mb,
+        )
 
 
 def reserve_resources(
@@ -133,6 +214,14 @@ def reserve_resources(
     3. 逐维度判定，任一超限即抛 ``QuotaExceededError``（事务由调用方回滚）；
     4. 写预占记录。
 
+    **两级都判**：租户配额管"这个租户总共能干多少"，
+    项目配额管"这一个项目最多能占多少"。
+    项目的上限不能超过租户的上限——超了也不给占，
+    所以分配时上级就要留出余量。
+
+    **项目配额是可选的**——没有配这一行就只按租户配额判，
+    不会自动给项目套一个默认上限。
+
     ``borrow_percent`` 只放宽并发上限（空闲资源可借用），
     **不突破硬配额**——资源维度仍按上限判定。
 
@@ -140,46 +229,36 @@ def reserve_resources(
     """
     quotas = QuotaRepository(session)
     quota = quotas.ensure_and_lock(tenant_id=request.tenant_id)
+    # 项目级配额没有这一行就是"不按项目限"——只读不建
+    project_quota = quotas.get_for_update(
+        tenant_id=request.tenant_id,
+        scope_type="PROJECT",
+        scope_id=request.project_id,
+    )
 
     reservations = ResourceReservationRepository(session)
     usage = reservations.usage_snapshot(request.tenant_id)
     active_jobs = reservations.active_job_count(request.tenant_id)
 
-    concurrent_limit = quota.max_concurrent_jobs
-    if borrow_percent and concurrent_limit:
-        concurrent_limit = concurrent_limit + concurrent_limit * borrow_percent // 100
+    _check_dimensions(
+        quota=quota,
+        usage=usage,
+        active_jobs=active_jobs,
+        request=request,
+        borrow_percent=borrow_percent,
+        label="租户",
+    )
 
-    if concurrent_limit and active_jobs + 1 > concurrent_limit:
-        raise QuotaExceededError(
-            f"并发任务数已达上限 ({concurrent_limit})",
-            dimension="concurrent_jobs",
-            limit=concurrent_limit,
-            used=active_jobs,
-            requested=1,
-        )
-    if quota.max_cpu_cores and usage["cpu_cores"] + request.cpu_cores > quota.max_cpu_cores:
-        raise QuotaExceededError(
-            f"CPU 核数超过配额上限 ({quota.max_cpu_cores})",
-            dimension="cpu_cores",
-            limit=quota.max_cpu_cores,
-            used=usage["cpu_cores"],
-            requested=request.cpu_cores,
-        )
-    if quota.max_gpu_count and usage["gpu_count"] + request.gpu_count > quota.max_gpu_count:
-        raise QuotaExceededError(
-            f"GPU 数量超过配额上限 ({quota.max_gpu_count})",
-            dimension="gpu_count",
-            limit=quota.max_gpu_count,
-            used=usage["gpu_count"],
-            requested=request.gpu_count,
-        )
-    if quota.max_mem_mb and usage["mem_mb"] + request.mem_mb > quota.max_mem_mb:
-        raise QuotaExceededError(
-            f"内存超过配额上限 ({quota.max_mem_mb} MB)",
-            dimension="mem_mb",
-            limit=quota.max_mem_mb,
-            used=usage["mem_mb"],
-            requested=request.mem_mb,
+    if project_quota is not None:
+        _check_dimensions(
+            quota=project_quota,
+            usage=reservations.usage_snapshot(request.tenant_id, project_id=request.project_id),
+            active_jobs=reservations.active_job_count(
+                request.tenant_id, project_id=request.project_id
+            ),
+            request=request,
+            borrow_percent=borrow_percent,
+            label="项目",
         )
 
     # 周期核时配额：本期已用核时用满了就不放新任务进来。

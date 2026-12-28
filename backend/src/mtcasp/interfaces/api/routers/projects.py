@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from typing import Annotated
 
@@ -42,17 +41,11 @@ from mtcasp.interfaces.api.schemas import (
     ProjectShareResponse,
     ProjectUpdate,
 )
+from mtcasp.interfaces.api.slug import SLUG_PATTERN, slugify
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
-_SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-
-
-def _slugify(name: str) -> str:
-    """名称转标识：保留字母数字与连字符，统一小写。"""
-    slug = re.sub(r"[^a-zA-Z0-9-]+", "-", name).strip("-").lower()
-    slug = re.sub(r"-{2,}", "-", slug)
-    return slug[:64]
+_SLUG_PATTERN = SLUG_PATTERN
 
 
 def _visible_project_ids(session: object, ctx: TenantCtx) -> list[uuid.UUID] | None:
@@ -86,7 +79,7 @@ def create_project(
     ctx: Annotated[TenantCtx, Depends(require_capability(Capability.PROJECT_WRITE))],
 ) -> ProjectResponse:
     """创建项目。项目是数据边界，创建者自动成为项目管理员。"""
-    slug = payload.slug or _slugify(payload.name)
+    slug = payload.slug or slugify(payload.name)
     if not _SLUG_PATTERN.match(slug):
         raise ValidationFailedError(
             "项目标识只允许小写字母、数字与连字符，且以字母或数字开头", {"slug": slug}

@@ -63,6 +63,10 @@ class UsageRecord:
     job_id: uuid.UUID
     attempt_id: uuid.UUID
     pool_id: uuid.UUID | None = None
+    #: 谁跑的这条用量——成本按人分摊靠它
+    user_id: uuid.UUID | None = None
+    #: 跑的哪个软件——用量按软件统计靠它
+    application_id: uuid.UUID | None = None
     source: str = UsageSource.SLURM_SACCT
     external_ref: str | None = None
     cpu_cores: int = 0

@@ -28,6 +28,7 @@ import {
   SafetyOutlined,
   TeamOutlined,
   ThunderboltOutlined,
+  UserAddOutlined,
   UserOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
@@ -188,6 +189,13 @@ export const ADMIN_MENU: MenuGroup[] = [
         icon: <TeamOutlined />,
         path: '/admin/users',
         platformOnly: true,
+      },
+      {
+        key: 'admin-members',
+        label: '成员与邀请',
+        icon: <UserAddOutlined />,
+        path: '/admin/members',
+        capability: 'group.manage',
       },
       {
         key: 'admin-groups',

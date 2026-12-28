@@ -12,7 +12,23 @@
  */
 
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { App, Button, Card, Col, Drawer, Form, Input, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd'
+import {
+  App,
+  Button,
+  Card,
+  Col,
+  Drawer,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Row,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
 
@@ -22,7 +38,9 @@ import {
   fetchGroup,
   removeGroupMember,
   useCreateGroup,
+  useDeleteGroup,
   useGroupMembers,
+  useUpdateGroup,
 } from '@/api/groups'
 import { useQuery } from '@tanstack/react-query'
 import { useCursorPage } from '@/api/useCursorPage'
@@ -30,6 +48,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadMore } from '@/components/common/LoadMore'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
+import { UserSelect } from '@/components/common/UserSelect'
 
 interface CreateForm {
   name: string
@@ -40,6 +59,11 @@ interface CreateForm {
 interface MemberForm {
   user_id: string
   role: 'LEADER' | 'MEMBER'
+}
+
+interface EditForm {
+  name: string
+  status: 'ACTIVE' | 'DISSOLVED'
 }
 
 /** 组内角色只有这两种取值——写死比让用户猜合法值可靠。 */
@@ -54,7 +78,11 @@ export function GroupsPage() {
   const [form] = Form.useForm<CreateForm>()
   const [memberForm] = Form.useForm<MemberForm>()
   const create = useCreateGroup()
+  const update = useUpdateGroup()
+  const remove = useDeleteGroup()
   const [detailId, setDetailId] = useState<string | undefined>()
+  const [editId, setEditId] = useState<string | undefined>()
+  const [editForm] = Form.useForm<EditForm>()
   const members = useGroupMembers(detailId)
 
   const page = useCursorPage<Schemas['GroupResponse']>('/api/v1/groups', { limit: 50 })
@@ -159,7 +187,48 @@ export function GroupsPage() {
       key: 'status',
       width: 100,
       render: (value: string) => (
-        <Tag color={value === 'ACTIVE' ? 'green' : 'default'}>{value}</Tag>
+        <Tag color={value === 'ACTIVE' ? 'success' : 'default'}>
+          {value === 'ACTIVE' ? '正常' : '已解散'}
+        </Tag>
+      ),
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 140,
+      render: (_, record) => (
+        <Space size={0}>
+          <Button
+            type="link"
+            size="small"
+            onClick={(event) => {
+              event.stopPropagation()
+              editForm.setFieldsValue({ name: record.name, status: 'ACTIVE' })
+              setEditId(record.id)
+            }}
+          >
+            编辑
+          </Button>
+          <Popconfirm
+            title="解散这个课题组？"
+            description="组员与跨组共享会一并清除。"
+            okText="解散"
+            cancelText="取消"
+            onConfirm={(event) => {
+              event?.stopPropagation()
+              void handleDelete(record.id)
+            }}
+          >
+            <Button
+              type="link"
+              size="small"
+              danger
+              onClick={(event) => event.stopPropagation()}
+            >
+              解散
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ]
@@ -174,6 +243,33 @@ export function GroupsPage() {
       page.reset()
     } catch (error) {
       message.error(error instanceof Error ? error.message : '创建失败')
+    }
+  }
+
+  async function handleUpdate() {
+    if (!editId) {
+      return
+    }
+    const values = await editForm.validateFields()
+    try {
+      await update.mutateAsync({ groupId: editId, payload: values })
+      message.success('课题组已更新')
+      setEditId(undefined)
+      page.reset()
+      void details.refetch()
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '更新失败')
+    }
+  }
+
+  async function handleDelete(groupId: string) {
+    try {
+      await remove.mutateAsync(groupId)
+      message.success('课题组已解散')
+      page.reset()
+      void details.refetch()
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '解散失败')
     }
   }
 
@@ -335,10 +431,13 @@ export function GroupsPage() {
               >
                 <Form.Item
                   name="user_id"
-                  label="用户 ID"
-                  rules={[{ required: true, message: '请输入用户 ID' }]}
+                  label="成员"
+                  rules={[{ required: true, message: '请选择成员' }]}
                 >
-                  <Input placeholder="用户 UUID" />
+                  <UserSelect
+                    exclude={(members.data ?? []).map((member) => member.user_id)}
+                    onChange={(userId) => memberForm.setFieldValue('user_id', userId)}
+                  />
                 </Form.Item>
                 <Form.Item name="role" label="角色" rules={[{ required: true }]}>
                   <Select options={ROLE_OPTIONS} />
@@ -351,6 +450,30 @@ export function GroupsPage() {
           </Space>
         ) : null}
       </Drawer>
+
+      <Modal
+        open={Boolean(editId)}
+        title="编辑课题组"
+        onCancel={() => setEditId(undefined)}
+        onOk={() => void handleUpdate()}
+        confirmLoading={update.isPending}
+        okText="保存"
+        cancelText="取消"
+      >
+        <Form form={editForm} layout="vertical" style={{ marginTop: 16 }}>
+          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="status" label="状态">
+            <Select
+              options={[
+                { value: 'ACTIVE', label: '正常' },
+                { value: 'DISSOLVED', label: '已解散' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         open={open}
@@ -368,8 +491,11 @@ export function GroupsPage() {
           <Form.Item name="slug" label="标识" extra="留空由平台生成">
             <Input placeholder="只允许小写字母、数字与连字符" />
           </Form.Item>
-          <Form.Item name="leader_user_id" label="组长用户 ID">
-            <Input />
+          <Form.Item name="leader_user_id" label="组长">
+            <UserSelect
+              placeholder="选择组长（可留空）"
+              onChange={(userId) => form.setFieldValue('leader_user_id', userId)}
+            />
           </Form.Item>
         </Form>
       </Modal>

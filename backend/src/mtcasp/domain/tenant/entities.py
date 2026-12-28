@@ -106,3 +106,28 @@ class ProjectGroupAccess:
     permission: SharedPermission
     granted_by: uuid.UUID | None = None
     created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Invitation:
+    """成员邀请。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    email: str
+    #: TENANT | GROUP | PROJECT
+    scope_type: str
+    invited_by: uuid.UUID
+    #: 组或项目 ID；租户级邀请为空
+    scope_id: uuid.UUID | None = None
+    #: 接受后在租户内的角色
+    tenant_role: str = "RESEARCHER"
+    #: 接受后在作用域内的角色——组角色 / 项目角色
+    role: str = ""
+    #: PENDING | ACCEPTED | REVOKED
+    status: str = "PENDING"
+    message: str | None = None
+    expires_at: datetime | None = None
+    accepted_at: datetime | None = None
+    accepted_by: uuid.UUID | None = None
+    created_at: datetime | None = None

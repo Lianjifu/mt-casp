@@ -87,7 +87,7 @@ def get_usage(
     project_id: uuid.UUID | None = Query(default=None),
     from_time: datetime | None = Query(default=None, alias="from"),
     to_time: datetime | None = Query(default=None, alias="to"),
-    group_by: str = Query(default="PROJECT", pattern="^(PROJECT|JOB|MONTH)$"),
+    group_by: str = Query(default="PROJECT", pattern="^(PROJECT|JOB|MONTH|USER|SOFTWARE)$"),
 ) -> list[UsageGroupResponse]:
     """用量按维度分组。
 
@@ -319,10 +319,11 @@ def _group_by(
         bucket["storage_gb_days"] += float(item.storage_gb_days or 0)
         bucket["records"] += 1
 
+    labels = _dimension_labels(session, group_by, buckets)
     return [
         UsageGroupResponse(
             dimension=group_by,
-            dimension_value=key,
+            dimension_value=labels.get(key, key),
             core_hours=values["core_hours"],
             gpu_hours=values["gpu_hours"],
             mem_gb_hours=values["mem_gb_hours"],
@@ -333,9 +334,38 @@ def _group_by(
     ]
 
 
+def _dimension_labels(
+    session: DbSession, group_by: str, buckets: dict[str, dict[str, Any]]
+) -> dict[str, str]:
+    """把维度 ID 换成人看得懂的名字。
+
+    **按人分组显示邮箱，按软件分组显示软件名**——
+    图表里摆一串 UUID 没人看得懂。
+    """
+    if group_by not in ("USER", "SOFTWARE"):
+        return {}
+    ids = [key for key in buckets if key]
+    if not ids:
+        return {}
+    uuid_ids = [uuid.UUID(key) for key in ids]
+    if group_by == "USER":
+        from mtcasp.infrastructure.db.repositories import UserRepository
+
+        users = UserRepository(session).list_by_ids(uuid_ids)
+        return {str(user.id): user.email for user in users}
+    from mtcasp.infrastructure.db.catalog_repositories import ApplicationRepository
+
+    apps = ApplicationRepository(session).list_by_ids(uuid_ids)
+    return {str(app.id): app.name for app in apps}
+
+
 def _dimension_key(item: UsageRecord, group_by: str) -> str:
     if group_by == "JOB":
         return str(item.job_id)
     if group_by == "MONTH":
         return item.recorded_at.strftime("%Y-%m") if item.recorded_at else ""
+    if group_by == "USER":
+        return str(item.user_id) if item.user_id else ""
+    if group_by == "SOFTWARE":
+        return str(item.application_id) if item.application_id else ""
     return str(item.project_id)

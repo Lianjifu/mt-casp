@@ -136,6 +136,27 @@ CREATE TABLE memberships (
 
 -- 平台管理员对科研数据的独立授权（越权访问需单独授权 + 审计）
 -- 刷新令牌落库：访问令牌无状态，刷新令牌必须落库才能吊销与防重放
+-- 成员邀请（按邮箱邀请——被邀请的人可能还没有账号）
+CREATE TABLE invitations (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id    uuid NOT NULL REFERENCES tenants(id),
+  email        citext NOT NULL,
+  scope_type   text NOT NULL,        -- TENANT | GROUP
+  scope_id     uuid,                 -- 课题组 ID；租户级邀请为空
+  tenant_role  text NOT NULL DEFAULT 'RESEARCHER',  -- 接受后在租户内的角色
+  role         text NOT NULL DEFAULT '',            -- 接受后在组内的角色
+  invited_by   uuid NOT NULL REFERENCES users(id),
+  status       text NOT NULL DEFAULT 'PENDING',     -- PENDING | ACCEPTED | REVOKED
+  message      text,
+  expires_at   timestamptz,
+  accepted_at  timestamptz,
+  accepted_by  uuid REFERENCES users(id),
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON invitations (tenant_id, created_at DESC);
+CREATE INDEX ON invitations (email);
+
 CREATE TABLE refresh_tokens (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -687,6 +708,8 @@ CREATE TABLE usage_records (
   job_id        uuid NOT NULL REFERENCES jobs(id),
   attempt_id    uuid NOT NULL REFERENCES job_attempts(id),
   pool_id       uuid REFERENCES resource_pools(id),
+  user_id       uuid REFERENCES users(id),       -- 谁跑的这条用量（成本按人分摊）
+  application_id uuid REFERENCES applications(id), -- 跑的哪个软件（用量按软件统计）
   source        text NOT NULL,        -- SLURM_SACCT | PLATFORM_ESTIMATE
   external_ref  text,                 -- sacct JobID+step，去重键
   cpu_cores     integer NOT NULL,
@@ -1057,6 +1080,12 @@ GET    /api/v1/projects/{project_id}         项目详情
 PATCH  /api/v1/projects/{project_id}         更新项目（乐观锁，请求带 version）
 GET    /api/v1/projects/{project_id}/members 成员列表
 POST   /api/v1/projects/{project_id}/members 添加成员
+GET    /api/v1/users                       本租户成员目录（加人时选人，不抄 UUID）
+GET    /api/v1/invitations                 发给我的邀请（按邮箱匹配，含未加入租户的）
+GET    /api/v1/invitations/tenant         本租户发出的邀请（租户管理员）
+POST   /api/v1/invitations                 发邀请（按邮箱；作用域 TENANT | GROUP）
+POST   /api/v1/invitations/{id}/accept     接受邀请（接受即加入租户与作用域）
+DELETE /api/v1/invitations/{id}            撤销邀请
 DELETE /api/v1/projects/{project_id}/members/{user_id}
 ```
 
@@ -1069,6 +1098,8 @@ GET    /api/v1/groups/{group_id}               课题组详情（含项目列表
 GET    /api/v1/groups/{group_id}/members       组员与角色
 POST   /api/v1/groups/{group_id}/members       添加/调整组员
 DELETE /api/v1/groups/{group_id}/members/{user_id}
+PATCH  /api/v1/groups/{group_id}               改课题组（改名 / 换组长 / 解散）
+DELETE /api/v1/groups/{group_id}               解散课题组（成员与跨组共享级联清除）
 POST   /api/v1/projects/{project_id}/groups    授权其他课题组访问该项目（VIEW|WRITE）
 DELETE /api/v1/projects/{project_id}/groups/{group_id}
 ```
@@ -1186,7 +1217,11 @@ GET    /api/v1/workflows/{run_id}/steps     步骤列表
 
 ```
 GET    /api/v1/quotas                       当前租户配额（生效值 + 已用 + 剩余）
+GET    /api/v1/quotas/projects/{project_id}  项目配额（生效值 + 已用 + 剩余）
+PUT    /api/v1/quotas/projects/{project_id}  分配项目配额（租户管理员；不得超过租户配额）
 GET    /api/v1/usage?from=&to=&group_by=   用量统计（core_hours/gpu_hours/mem_gb_hours/storage_gb_days）
+                                        group_by = PROJECT | JOB | MONTH | USER | SOFTWARE
+                                        （按人显示邮箱，按软件显示软件名）
 GET    /api/v1/usage/records?project_id=    用量流水明细（游标分页）
 GET    /api/v1/usage/cost?from=&to=        成本估算（按生效单价计算，见 §9.4）
 GET    /api/v1/usage/export                 用量明细导出 CSV（固定列，便于对账）

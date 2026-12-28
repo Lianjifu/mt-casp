@@ -10,7 +10,7 @@ export type UsageRecordResponse = Schemas['UsageRecordResponse']
 export type CostEstimateResponse = Schemas['CostEstimateResponse']
 
 /** 后端支持的分组维度。 */
-export type UsageGroupBy = 'PROJECT' | 'JOB' | 'MONTH'
+export type UsageGroupBy = 'PROJECT' | 'JOB' | 'MONTH' | 'USER' | 'SOFTWARE'
 
 export type UsageParams = {
   project_id?: string

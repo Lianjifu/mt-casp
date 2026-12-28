@@ -398,10 +398,23 @@ export interface paths {
         get: operations["get_group_api_v1_groups__group_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Group
+         * @description 解散课题组。
+         *
+         *     **成员与跨组共享一起清掉**——外键是级联的，
+         *     组没了，"这个组能看到某项目"的授权也不再成立。
+         */
+        delete: operations["delete_group_api_v1_groups__group_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Group
+         * @description 改课题组：改名、换组长、解散。
+         *
+         *     **只改传了的字段**——前端改个名不该顺手把组长清掉。
+         */
+        patch: operations["update_group_api_v1_groups__group_id__patch"];
         trace?: never;
     };
     "/api/v1/groups/{group_id}/members": {
@@ -445,6 +458,125 @@ export interface paths {
          * @description 移除组成员。
          */
         delete: operations["remove_group_member_api_v1_groups__group_id__members__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tenant Users
+         * @description 本租户的成员目录。
+         *
+         *     **找人用**——加人进组、进项目时选人，而不是抄 UUID。
+         *     只暴露 id、姓名、邮箱与租户角色，不泄漏别的东西。
+         */
+        get: operations["list_tenant_users_api_v1_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Received Invitations
+         * @description 发给我的邀请。
+         *
+         *     **按邮箱匹配**——被邀请的人此刻可能还没加入任何租户，
+         *     所以这里不能依赖租户上下文。
+         */
+        get: operations["list_received_invitations_api_v1_invitations_get"];
+        put?: never;
+        /**
+         * Create Invitation
+         * @description 发邀请。
+         *
+         *     **谁能发由作用域决定**——租户级要租户管理员，
+         *     组级要组管理能力，项目级要项目管理能力。
+         *     同一套接口按作用域分权，不给"一个能邀请所有人"的角色。
+         */
+        post: operations["create_invitation_api_v1_invitations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/tenant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tenant Invitations
+         * @description 本租户发出的邀请。租户管理员看得到自己发出的。
+         */
+        get: operations["list_tenant_invitations_api_v1_invitations_tenant_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/{invitation_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invitation
+         * @description 接受邀请。
+         *
+         *     **接受即生效**——加入租户、加入组，一步做完。
+         *     已经是租户成员的人不会重复加，只补上组里的身份。
+         */
+        post: operations["accept_invitation_api_v1_invitations__invitation_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Invitation
+         * @description 撤销邀请。
+         *
+         *     **发起人自己就能撤**——发错了不用等管理员。
+         */
+        delete: operations["revoke_invitation_api_v1_invitations__invitation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -794,6 +926,39 @@ export interface paths {
          */
         get: operations["get_quotas_api_v1_quotas_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotas/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Quota
+         * @description 项目的配额：生效值、已用与剩余。
+         *
+         *     **没分配就是不限**——所有上限字段都是 0，
+         *     前端照着"不限"显示，不要显示成"额度为 0"。
+         */
+        get: operations["get_project_quota_api_v1_quotas_projects__project_id__get"];
+        /**
+         * Set Project Quota
+         * @description 给项目分配配额。
+         *
+         *     **租户管理员才有这个能力**——配额是租户的钱，
+         *     二次分配到项目是租户管理员的活。
+         *
+         *     **不能超过租户配额**——项目配额是租户配额的下限切分，
+         *     切出来的比母体还大就等于没切。
+         */
+        put: operations["set_project_quota_api_v1_quotas_projects__project_id__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3237,10 +3402,92 @@ export interface components {
             /** Created At */
             created_at?: string | null;
         };
+        /**
+         * GroupUpdate
+         * @description 改课题组请求。
+         *
+         *     **只有传了的字段才改**——``leader_user_id`` 显式传 ``null``
+         *     表示"取消组长"，不传则保持原样（靠 ``model_fields_set`` 区分）。
+         */
+        GroupUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Leader User Id */
+            leader_user_id?: string | null;
+            /** Status */
+            status?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InvitationCreate
+         * @description 发邀请请求。
+         *
+         *     **按邮箱邀请**——被邀请的人可能还没有账号。
+         */
+        InvitationCreate: {
+            /** Email */
+            email: string;
+            /**
+             * Scope Type
+             * @default TENANT
+             */
+            scope_type: string;
+            /** Scope Id */
+            scope_id?: string | null;
+            /**
+             * Role
+             * @default MEMBER
+             */
+            role: string;
+            /**
+             * Tenant Role
+             * @default RESEARCHER
+             */
+            tenant_role: string;
+            /** Message */
+            message?: string | null;
+        };
+        /**
+         * InvitationResponse
+         * @description 邀请响应。
+         */
+        InvitationResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Tenant Id
+             * Format: uuid
+             */
+            tenant_id: string;
+            /** Email */
+            email: string;
+            /** Scope Type */
+            scope_type: string;
+            /** Scope Id */
+            scope_id?: string | null;
+            /** Scope Name */
+            scope_name?: string | null;
+            /** Role */
+            role: string;
+            /** Tenant Role */
+            tenant_role: string;
+            /** Status */
+            status: string;
+            /** Message */
+            message?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Accepted At */
+            accepted_at?: string | null;
+            /** Created At */
+            created_at?: string | null;
         };
         /**
          * JobEventResponse
@@ -4126,7 +4373,7 @@ export interface components {
         };
         /**
          * QuotaUpdate
-         * @description 设置租户配额。
+         * @description 设置配额。租户级与项目级共用一份字段。
          */
         QuotaUpdate: {
             /**
@@ -4499,6 +4746,23 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * TenantUserResponse
+         * @description 租户成员目录条目。
+         */
+        TenantUserResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string;
+            /** Tenant Role */
+            tenant_role: string;
         };
         /**
          * TokenPair
@@ -5702,6 +5966,76 @@ export interface operations {
             };
         };
     };
+    delete_group_api_v1_groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_group_api_v1_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_group_members_api_v1_groups__group_id__members_get: {
         parameters: {
             query?: never;
@@ -5784,6 +6118,201 @@ export interface operations {
             path: {
                 group_id: string;
                 user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tenant_users_api_v1_users_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantUserResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_received_invitations_api_v1_invitations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invitation_api_v1_invitations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tenant_invitations_api_v1_invitations_tenant_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invitation_api_v1_invitations__invitation_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invitation_api_v1_invitations__invitation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                invitation_id: string;
             };
             cookie?: never;
         };
@@ -6384,6 +6913,78 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_quota_api_v1_quotas_projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_project_quota_api_v1_quotas_projects__project_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

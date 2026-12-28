@@ -24,13 +24,14 @@ import {
   ReloadOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { App, Button, Card, Col, List, Progress, Row, Space, Tag, Tooltip, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, List, Progress, Row, Space, Tag, Tooltip, Typography } from 'antd'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { useBatches } from '@/api/batches'
 import type { Schemas } from '@/api/client'
 import { useJobs, useRetryAnyJob } from '@/api/jobs'
+import { useAcceptInvitation, useReceivedInvitations } from '@/api/members'
 import { useProjects } from '@/api/projects'
 import { useQuotas } from '@/api/quotas'
 import { useSessions } from '@/api/sessions'
@@ -62,10 +63,13 @@ export function DashboardPage() {
   const projects = useProjects()
   const jobs = useJobs({ limit: 50 })
   const batches = useBatches({ limit: 5 })
-  const quotas = useQuotas()
   const sessions = useSessions({ limit: 20 })
+  const invitations = useReceivedInvitations()
+  const acceptInvite = useAcceptInvitation()
 
   const canUseUsage = useHasCapability('usage.read')
+  // **没有配额读权限就别去问**——接口会 403
+  const quotas = useQuotas(canUseUsage)
   const canSeeSessions = useHasCapability('session.read')
   const canSubmit = useHasCapability('job.submit')
   const canRetry = useHasCapability('job.retry')
@@ -192,6 +196,41 @@ export function DashboardPage() {
         </Space>
       }
     >
+      {(invitations.data ?? []).length > 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="有成员邀请等着你接受"
+          description={
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              {(invitations.data ?? []).map((item) => (
+                <div key={item.id} className="row-between">
+                  <span>
+                    {item.scope_name ?? '本租户'} · 租户角色 {item.tenant_role}
+                    {item.message ? ` · ${item.message}` : ''}
+                  </span>
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={acceptInvite.isPending}
+                    onClick={() =>
+                      acceptInvite.mutate(item.id, {
+                        onSuccess: () => message.success('已接受邀请'),
+                        onError: (error) =>
+                          message.error(error instanceof Error ? error.message : '接受失败'),
+                      })
+                    }
+                  >
+                    接受
+                  </Button>
+                </div>
+              ))}
+            </Space>
+          }
+        />
+      ) : null}
+
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={24} sm={12} lg={6}>
           <StatCard

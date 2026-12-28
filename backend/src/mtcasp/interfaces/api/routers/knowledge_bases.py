@@ -35,6 +35,7 @@ from mtcasp.interfaces.api.errors import (
     ValidationFailedError,
 )
 from mtcasp.interfaces.api.pagination import Page, decode_cursor, normalize_limit, paginate
+from mtcasp.interfaces.api.slug import slugify
 from mtcasp.settings import get_settings
 
 logger = get_logger(__name__)
@@ -126,17 +127,6 @@ class KnowledgeHit(BaseModel):
     ordinal: int
     snippet: str
     score: float = 0.0
-
-
-def _slugify(name: str) -> str:
-    """名称转标识：保留字母数字与连字符，统一小写。
-
-    **中文名会转出空串**——标识只剩连字符没有内容，
-    这时交给调用方另想办法，不要硬凑一个。
-    """
-    slug = re.sub(r"[^a-zA-Z0-9-]+", "-", name).strip("-").lower()
-    slug = re.sub(r"-{2,}", "-", slug)
-    return slug[:64]
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -340,7 +330,7 @@ def create_knowledge_base(
                 {"slug": payload.slug},
             )
     else:
-        slug = _slugify(payload.name)
+        slug = slugify(payload.name)
         if not slug:
             # 中文名转不出标识——补一段随机后缀，保证租户内不撞车
             slug = f"kb-{uuid.uuid4().hex[:8]}"

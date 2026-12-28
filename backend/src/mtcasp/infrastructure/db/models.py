@@ -180,6 +180,46 @@ class ProjectMember(Base, TimestampMixin):
     project: Mapped[Project] = relationship(back_populates="members")
 
 
+class Invitation(Base, TimestampMixin):
+    """成员邀请。
+
+    **按邮箱邀请，不按用户 ID**——被邀请的人此刻可能还没有账号，
+    账号建好之前就得先把"要加谁、以什么身份加"记下来。
+
+    ``scope_type`` 决定接受之后加到哪里：
+    ``TENANT`` 加成租户成员，``GROUP`` 加成组员，``PROJECT`` 加成项目成员。
+    """
+
+    __tablename__ = "invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    email: Mapped[str] = mapped_column(CITEXT(), nullable=False)
+    #: TENANT | GROUP | PROJECT
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 组或项目 ID；租户级邀请为空。
+    #: **不建外键**——这一个字段要同时指组和项目两张表，
+    #: 单列外键做不到；作用域由应用层校验。
+    scope_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    #: 接受后在**租户内**的角色。默认研究者——
+    #: 邀请进组/进项目的人，先要是本租户的成员。
+    tenant_role: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="RESEARCHER"
+    )
+    #: 接受后在**作用域内**的角色——组角色 / 项目角色。
+    #: 租户级邀请用不到，为空。
+    role: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    invited_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    #: PENDING | ACCEPTED | REVOKED
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    message: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
 class RefreshToken(Base, TimestampMixin):
     """刷新令牌记录：支持轮换与吊销。
 
@@ -930,6 +970,13 @@ class UsageRecord(Base):
     pool_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("resource_pools.id"), nullable=True
     )
+    #: 谁跑的这条用量。**成本按人分摊靠这一列**——
+    #: 没有它就只能说"这个项目花了多少"，说不出"谁花的"。
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    #: 跑的是哪个软件。**用量按软件统计靠这一列**。
+    application_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("applications.id"), nullable=True
+    )
     #: SLURM_SACCT | PLATFORM_ESTIMATE
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     #: sacct 的 JobID+step，去重键
@@ -1445,3 +1492,8 @@ Index(
 Index("ix_interactive_sessions_project_id", InteractiveSession.project_id)
 Index("ix_interactive_sessions_owner_user_id", InteractiveSession.owner_user_id)
 Index("ix_interactive_sessions_status", InteractiveSession.status)
+Index("ix_invitations_tenant_created", Invitation.tenant_id, Invitation.created_at.desc())
+Index("ix_invitations_email", Invitation.email)
+Index("ix_invitations_scope", Invitation.tenant_id, Invitation.scope_type, Invitation.scope_id)
+Index("ix_usage_records_user_id", UsageRecord.user_id)
+Index("ix_usage_records_application_id", UsageRecord.application_id)

@@ -19,6 +19,7 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { NotFoundPage } from '@/features/auth/NotFoundPage'
 import { AuditPage } from '@/features/admin/AuditPage'
 import { ClustersPage } from '@/features/admin/ClustersPage'
+import { MembersPage } from '@/features/admin/MembersPage'
 import { PlatformSettingsPage } from '@/features/admin/PlatformSettingsPage'
 import { PriceBooksPage } from '@/features/admin/PriceBooksPage'
 import { QuotasPage } from '@/features/admin/QuotasPage'
@@ -287,6 +288,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireCapability capability="group.manage">
             <PermissionsPage />
+          </RequireCapability>
+        ),
+      },
+      {
+        path: 'members',
+        element: (
+          <RequireCapability capability="group.manage">
+            <MembersPage />
           </RequireCapability>
         ),
       },

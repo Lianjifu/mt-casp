@@ -40,6 +40,7 @@ from mtcasp.interfaces.api.routers import (
     files,
     groups,
     health,
+    invitations,
     jobs,
     knowledge_bases,
     project_files,
@@ -197,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(projects.router)
     app.include_router(groups.router)
+    app.include_router(invitations.router)
     app.include_router(artifacts.router)
     app.include_router(catalog.router)
     app.include_router(jobs.router)

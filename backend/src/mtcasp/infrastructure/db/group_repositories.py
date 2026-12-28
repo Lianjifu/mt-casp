@@ -32,6 +32,15 @@ from mtcasp.infrastructure.db.models import (
 from mtcasp.infrastructure.db.repositories import flush_or_duplicate
 
 
+class Unset:
+    """哨兵：区分"没传这个字段"与"传了 None"。"""
+
+    __slots__ = ()
+
+
+UNSET = Unset()
+
+
 class GroupRepository:
     """课题组仓储。租户作用域强制。"""
 
@@ -150,6 +159,45 @@ class GroupRepository:
         )
         role = self._session.execute(stmt).scalar_one_or_none()
         return GroupRole(role) if role else None
+
+    def update(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        group_id: uuid.UUID,
+        name: str | None = None,
+        leader_user_id: uuid.UUID | None | Unset = UNSET,
+        status: str | None = None,
+    ) -> Group | None:
+        """改课题组。
+
+        **组长可以置空**——``leader_user_id=None`` 表示"这个组现在没有组长"，
+        和"这次不改组长"是两回事，所以用哨兵值区分。
+        """
+        model = self._session.get(GroupModel, group_id)
+        if model is None or model.tenant_id != tenant_id:
+            return None
+        if name is not None:
+            model.name = name
+        if not isinstance(leader_user_id, Unset):
+            model.leader_user_id = leader_user_id
+        if status is not None:
+            model.status = status
+        self._session.flush()
+        return _to_group(model)
+
+    def delete(self, *, tenant_id: uuid.UUID, group_id: uuid.UUID) -> bool:
+        """解散课题组。
+
+        **成员与跨组共享随组一起走**——两者的外键都是 ``ON DELETE CASCADE``，
+        组没了，"这个组能看到某项目"的授权也就不再成立。
+        """
+        model = self._session.get(GroupModel, group_id)
+        if model is None or model.tenant_id != tenant_id:
+            return False
+        self._session.delete(model)
+        self._session.flush()
+        return True
 
     def list_user_groups(self, tenant_id: uuid.UUID, user_id: uuid.UUID) -> list[Group]:
         """用户所属的课题组。"""

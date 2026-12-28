@@ -66,6 +66,7 @@ _OWN_TABLES = (
     "clusters",
     "resource_pools",
     "cluster_snapshots",
+    "invitations",
     "alembic_version",
 )
 

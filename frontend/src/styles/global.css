@@ -1745,3 +1745,16 @@ body {
   margin-top: auto;
   padding-top: var(--sp-2);
 }
+
+/* ---- 成员邀请 ----
+ *
+ * **一行两段：左边说清是什么邀请，右边是动作**——
+ * 提示条里的按钮挤在文字后面会点不着。
+ */
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}

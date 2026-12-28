@@ -122,6 +122,14 @@ class ApplicationRepository:
         models = self._session.execute(stmt).scalars().all()
         return [_to_application_version(model) for model in models]
 
+    def list_by_ids(self, application_ids: list[uuid.UUID]) -> list[Application]:
+        """按 ID 批量取软件。**用量按软件分组时要显示软件名。**"""
+        if not application_ids:
+            return []
+        stmt = select(ApplicationModel).where(ApplicationModel.id.in_(application_ids))
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_application(model) for model in models]
+
     def get_version(self, version_id: uuid.UUID) -> ApplicationVersion | None:
         model = self._session.get(ApplicationVersionModel, version_id)
         return _to_application_version(model) if model else None

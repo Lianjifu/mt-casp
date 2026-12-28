@@ -218,6 +218,18 @@ class GroupCreate(BaseModel):
     leader_user_id: uuid.UUID | None = None
 
 
+class GroupUpdate(BaseModel):
+    """改课题组请求。
+
+    **只有传了的字段才改**——``leader_user_id`` 显式传 ``null``
+    表示"取消组长"，不传则保持原样（靠 ``model_fields_set`` 区分）。
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    leader_user_id: uuid.UUID | None = None
+    status: str | None = Field(default=None, pattern="^(ACTIVE|DISSOLVED)$")
+
+
 class GroupResponse(BaseModel):
     """课题组响应。"""
 
@@ -723,6 +735,68 @@ class JobEventResponse(BaseModel):
             payload=dict(event.payload or {}),
             created_at=event.created_at,
         )
+
+
+class TenantUserResponse(BaseModel):
+    """租户成员目录条目。"""
+
+    id: uuid.UUID
+    email: str
+    display_name: str
+    #: TENANT_ADMIN | RESEARCHER | AUDITOR
+    tenant_role: str
+
+
+class InvitationCreate(BaseModel):
+    """发邀请请求。
+
+    **按邮箱邀请**——被邀请的人可能还没有账号。
+    """
+
+    email: str = Field(min_length=3, max_length=255)
+    #: TENANT | GROUP
+    scope_type: str = Field(default="TENANT", pattern="^(TENANT|GROUP)$")
+    #: 课题组 ID。租户级邀请不用填。
+    scope_id: uuid.UUID | None = None
+    #: 组内角色。租户级邀请不用填。
+    role: str = Field(default="MEMBER", pattern="^(LEADER|MEMBER)$")
+    #: 接受后在租户内的角色。
+    tenant_role: str = Field(default="RESEARCHER", pattern="^(TENANT_ADMIN|RESEARCHER|AUDITOR)$")
+    message: str | None = Field(default=None, max_length=512)
+
+
+class InvitationResponse(BaseModel):
+    """邀请响应。"""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    email: str
+    scope_type: str
+    scope_id: uuid.UUID | None = None
+    #: 作用域名字——课题组名。带着就不用再查一遍。
+    scope_name: str | None = None
+    role: str
+    tenant_role: str
+    #: PENDING | ACCEPTED | REVOKED
+    status: str
+    message: str | None = None
+    expires_at: datetime | None = None
+    accepted_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+class QuotaUpdate(BaseModel):
+    """设置配额。租户级与项目级共用一份字段。"""
+
+    max_concurrent_jobs: int = Field(default=10, ge=0)
+    max_cpu_cores: int = Field(default=0, ge=0)
+    max_gpu_count: int = Field(default=0, ge=0)
+    max_mem_mb: int = Field(default=0, ge=0)
+    max_storage_mb: int = Field(default=0, ge=0)
+    max_core_hours_period: float = Field(default=0, ge=0)
+    #: 周期配额窗口（左闭右开）。为空表示不限周期。
+    period_start: datetime | None = None
+    period_end: datetime | None = None
 
 
 class QuotaResponse(BaseModel):

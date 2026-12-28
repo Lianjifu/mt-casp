@@ -122,8 +122,14 @@ def record_attempt_usage(
     no_charge_on_failure: bool = False,
     pool_id: uuid.UUID | None = None,
     source: str = UsageSource.SLURM_SACCT,
+    user_id: uuid.UUID | None = None,
+    application_id: uuid.UUID | None = None,
 ) -> list[uuid.UUID]:
-    """记录一次尝试的用量。**幂等**——重复采集不重复计费。"""
+    """记录一次尝试的用量。**幂等**——重复采集不重复计费。
+
+    ``user_id`` 与 ``application_id`` 是**归因**用的——
+    成本要能摊到人头上、用量要能按软件统计，这两列不能空。
+    """
     repo = UsageRecordRepository(session)
     if not should_charge(attempt_status=attempt_status, no_charge_on_failure=no_charge_on_failure):
         logger.info("usage_not_charged", attempt_id=str(attempt_id), reason="模板标记免计费")
@@ -141,6 +147,8 @@ def record_attempt_usage(
             attempt_id=attempt_id,
             pool_id=pool_id,
             source=source,
+            user_id=user_id,
+            application_id=application_id,
             external_ref=step.external_ref,
             cpu_cores=step.cpu_cores,
             gpu_count=step.gpu_count,
@@ -189,6 +197,21 @@ def attempt_duration_seconds(*, job: Job, attempt: JobAttempt) -> float:
     return max(0.0, (end - started).total_seconds())
 
 
+def usage_attribution(session: Session, job: Job) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """这条用量算在谁头上、算哪个软件。
+
+    **提交人就是责任人**——作业是谁提交的，核时就算谁的。
+    软件从应用版本反查——版本挂在软件下面。
+    """
+    from mtcasp.infrastructure.db.catalog_repositories import ApplicationRepository
+
+    application_id = None
+    if job.application_version_id is not None:
+        version = ApplicationRepository(session).get_version(job.application_version_id)
+        application_id = version.application_id if version else None
+    return job.submitter_id, application_id
+
+
 def record_attempt_usage_if_missing(
     session: Session,
     *,
@@ -207,6 +230,7 @@ def record_attempt_usage_if_missing(
     steps = estimate_attempt_usage(job=job, attempt=attempt)
     if not steps:
         return False
+    user_id, application_id = usage_attribution(session, job)
     record_attempt_usage(
         session,
         tenant_id=job.tenant_id,
@@ -218,6 +242,8 @@ def record_attempt_usage_if_missing(
         no_charge_on_failure=no_charge_on_failure,
         pool_id=pool_id if pool_id is not None else attempt.pool_id,
         source=UsageSource.PLATFORM_ESTIMATE,
+        user_id=user_id,
+        application_id=application_id,
     )
     logger.info(
         "usage_estimated",
@@ -364,6 +390,8 @@ def void_usage(
         job_id=model.job_id,
         attempt_id=model.attempt_id,
         pool_id=model.pool_id,
+        user_id=model.user_id,
+        application_id=model.application_id,
         source=UsageSource.PLATFORM_ESTIMATE,
         external_ref=model.external_ref,
         cpu_cores=model.cpu_cores,

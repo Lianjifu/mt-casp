@@ -37,6 +37,7 @@ from mtcasp.interfaces.api.pagination import (
     normalize_limit,
     paginate_int,
 )
+from mtcasp.interfaces.api.schemas import QuotaUpdate
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -145,20 +146,6 @@ def update_tenant(
 
 
 # ---- 配额 ----
-
-
-class QuotaUpdate(BaseModel):
-    """设置租户配额。"""
-
-    max_concurrent_jobs: int = Field(default=10, ge=0)
-    max_cpu_cores: int = Field(default=0, ge=0)
-    max_gpu_count: int = Field(default=0, ge=0)
-    max_mem_mb: int = Field(default=0, ge=0)
-    max_storage_mb: int = Field(default=0, ge=0)
-    max_core_hours_period: float = Field(default=0, ge=0)
-    #: 周期配额窗口（左闭右开）。为空表示不限周期。
-    period_start: datetime | None = None
-    period_end: datetime | None = None
 
 
 class QuotaAdminResponse(BaseModel):

@@ -65,7 +65,9 @@ export function UsagePage() {
   const [rangeKey, setRangeKey] = useState<RangeKey>('month')
   const [custom, setCustom] = useState<[Dayjs | null, Dayjs | null] | undefined>()
   const [projectId, setProjectId] = useState<string | undefined>()
-  const [groupBy, setGroupBy] = useState<'PROJECT' | 'JOB' | 'MONTH'>('PROJECT')
+  const [groupBy, setGroupBy] = useState<'PROJECT' | 'JOB' | 'MONTH' | 'USER' | 'SOFTWARE'>(
+    'PROJECT',
+  )
 
   const projects = useProjects()
   // 按作业分组时需要作业名来画图——只在真的选了这个维度时才拉，
@@ -134,6 +136,10 @@ export function UsagePage() {
       }
       if (groupBy === 'PROJECT') {
         return projectNames.get(value) ?? value.slice(0, 8)
+      }
+      if (groupBy === 'USER' || groupBy === 'SOFTWARE') {
+        // 后端已经换成了邮箱与软件名——这里别再改
+        return value
       }
       return jobNames.get(value) ?? value.slice(0, 8)
     }
@@ -311,6 +317,8 @@ export function UsagePage() {
               { value: 'PROJECT', label: '按项目' },
               { value: 'JOB', label: '按作业' },
               { value: 'MONTH', label: '按月份' },
+              { value: 'USER', label: '按人' },
+              { value: 'SOFTWARE', label: '按软件' },
             ]}
           />
         </>

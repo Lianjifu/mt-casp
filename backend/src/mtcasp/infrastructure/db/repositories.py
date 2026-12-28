@@ -160,6 +160,14 @@ class UserRepository:
         model = self._session.execute(stmt).scalar_one_or_none()
         return _to_user(model) if model else None
 
+    def list_by_ids(self, user_ids: list[uuid.UUID]) -> list[User]:
+        """按 ID 批量取用户。**用量按人分组时要显示邮箱。**"""
+        if not user_ids:
+            return []
+        stmt = select(UserModel).where(UserModel.id.in_(user_ids))
+        models = self._session.execute(stmt).scalars().all()
+        return [_to_user(model) for model in models]
+
     def get_password_hash(self, user_id: uuid.UUID) -> str | None:
         stmt = select(UserModel.password_hash).where(UserModel.id == user_id)
         return self._session.execute(stmt).scalar_one_or_none()

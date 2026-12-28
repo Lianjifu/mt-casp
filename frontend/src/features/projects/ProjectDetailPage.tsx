@@ -15,6 +15,7 @@ import {
   Descriptions,
   Form,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
   Row,
@@ -47,6 +48,9 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadMore } from '@/components/common/LoadMore'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
+import { UserSelect } from '@/components/common/UserSelect'
+import { useUserNames } from '@/api/members'
+import { useProjectQuota, useSetProjectQuota } from '@/api/quotas'
 import { StatusTag } from '@/components/common/StatusTag'
 import { useAuthStore } from '@/store/auth'
 import { PROJECT_ROLES } from '@/types'
@@ -85,6 +89,8 @@ export function ProjectDetailPage() {
   const capabilities = useAuthStore((state) => state.capabilities)
 
   const canManageMembers = capabilities.includes('project.manage_members')
+  // **配额是租户的钱**——只有租户管理员能切分给项目
+  const canManageQuota = capabilities.includes('tenant.manage')
   const canManageShares =
     capabilities.includes('project.write') || capabilities.includes('group.manage')
 
@@ -209,6 +215,11 @@ export function ProjectDetailPage() {
             label: '项目作业',
             children: <JobsTab projectId={record.id} />,
           },
+          {
+            key: 'quota',
+            label: '项目配额',
+            children: <QuotaTab projectId={record.id} canManage={canManageQuota} />,
+          },
         ]}
       />
 
@@ -237,6 +248,149 @@ export function ProjectDetailPage() {
   )
 }
 
+/**
+ * 配额页签：租户配额切到项目上。
+ *
+ * **上限为 0 表示不限**——不是"额度为零"。
+ * 没分配过配额的项目，这一页全是 0，用户看到的是"不限"。
+ */
+function QuotaTab({ projectId, canManage }: { projectId: string; canManage: boolean }) {
+  const { message } = App.useApp()
+  const quota = useProjectQuota(projectId)
+  const save = useSetProjectQuota()
+  const [editing, setEditing] = useState(false)
+  const [form] = Form.useForm<QuotaForm>()
+
+  const data = quota.data
+
+  /** 上限为 0 就是不限——显示成"不限"，别显示成 0。 */
+  function limitText(value: number | undefined): string {
+    if (!value) {
+      return '不限'
+    }
+    return value.toLocaleString('zh-CN')
+  }
+
+  async function handleSave() {
+    const values = await form.validateFields()
+    try {
+      await save.mutateAsync({
+        projectId,
+        payload: {
+          max_concurrent_jobs: values.max_concurrent_jobs ?? 0,
+          max_cpu_cores: values.max_cpu_cores ?? 0,
+          max_gpu_count: values.max_gpu_count ?? 0,
+          max_mem_mb: values.max_mem_mb ?? 0,
+          max_storage_mb: values.max_storage_mb ?? 0,
+          max_core_hours_period: values.max_core_hours_period ?? 0,
+        },
+      })
+      message.success('项目配额已保存')
+      setEditing(false)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '保存失败')
+    }
+  }
+
+  return (
+    <Card size="small" className="app-card">
+      {editing ? (
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{
+            max_concurrent_jobs: data?.max_concurrent_jobs ?? 0,
+            max_cpu_cores: data?.max_cpu_cores ?? 0,
+            max_gpu_count: data?.max_gpu_count ?? 0,
+            max_mem_mb: data?.max_mem_mb ?? 0,
+            max_storage_mb: data?.max_storage_mb ?? 0,
+            max_core_hours_period: data?.max_core_hours_period ?? 0,
+          }}
+        >
+          <Row gutter={16}>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_concurrent_jobs" label="并发作业数上限">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_cpu_cores" label="CPU 核数上限">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_gpu_count" label="GPU 数量上限">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_mem_mb" label="内存上限 (MB)">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_storage_mb" label="存储上限 (MB)">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} lg={8}>
+              <Form.Item name="max_core_hours_period" label="周期核时上限">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Space>
+            <Button type="primary" loading={save.isPending} onClick={() => void handleSave()}>
+              保存
+            </Button>
+            <Button onClick={() => setEditing(false)}>取消</Button>
+          </Space>
+        </Form>
+      ) : (
+        <>
+          <Descriptions size="small" column={2} bordered>
+            <Descriptions.Item label="并发作业数">
+              {limitText(data?.max_concurrent_jobs)}
+            </Descriptions.Item>
+            <Descriptions.Item label="当前占用作业">
+              {data?.active_jobs ?? 0}
+            </Descriptions.Item>
+            <Descriptions.Item label="CPU 核数">
+              {limitText(data?.max_cpu_cores)}
+              {data?.max_cpu_cores ? `（已用 ${data.used_cpu_cores}）` : ''}
+            </Descriptions.Item>
+            <Descriptions.Item label="GPU 数量">
+              {limitText(data?.max_gpu_count)}
+              {data?.max_gpu_count ? `（已用 ${data.used_gpu_count}）` : ''}
+            </Descriptions.Item>
+            <Descriptions.Item label="内存 (MB)">
+              {limitText(data?.max_mem_mb)}
+              {data?.max_mem_mb ? `（已用 ${data.used_mem_mb}）` : ''}
+            </Descriptions.Item>
+            <Descriptions.Item label="存储 (MB)">
+              {limitText(data?.max_storage_mb)}
+            </Descriptions.Item>
+          </Descriptions>
+          {canManage ? (
+            <Button style={{ marginTop: 12 }} onClick={() => setEditing(true)}>
+              分配配额
+            </Button>
+          ) : null}
+        </>
+      )}
+    </Card>
+  )
+}
+
+interface QuotaForm {
+  max_concurrent_jobs?: number
+  max_cpu_cores?: number
+  max_gpu_count?: number
+  max_mem_mb?: number
+  max_storage_mb?: number
+  max_core_hours_period?: number
+}
+
 /** 成员页签：加人与移除。 */
 function MembersTab({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const { message } = App.useApp()
@@ -247,17 +401,26 @@ function MembersTab({ projectId, canManage }: { projectId: string; canManage: bo
   const [role, setRole] = useState<string>('RESEARCHER')
 
   const items = members.data ?? []
+  const names = useUserNames()
 
   const columns: ColumnsType<Schemas['ProjectMemberResponse']> = [
     {
-      title: '用户 ID',
+      title: '成员',
       dataIndex: 'user_id',
       key: 'user_id',
-      render: (value: string) => (
-        <Typography.Text copyable={{ text: value }} style={{ fontSize: 12 }}>
-          {value.slice(0, 8)}
-        </Typography.Text>
-      ),
+      render: (value: string) => {
+        const person = names.get(value)
+        return (
+          <Space size={4}>
+            <span>{person?.display_name ?? '未知用户'}</span>
+            {person ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {person.email}
+              </Typography.Text>
+            ) : null}
+          </Space>
+        )
+      },
     },
     {
       title: '角色',
@@ -297,11 +460,12 @@ function MembersTab({ projectId, canManage }: { projectId: string; canManage: bo
     <Card size="small" className="app-card">
       {canManage ? (
         <Space wrap style={{ marginBottom: 12 }}>
-          <Input
-            placeholder="用户 ID（UUID）"
-            style={{ width: 300 }}
-            value={userId}
-            onChange={(event) => setUserId(event.target.value)}
+          <UserSelect
+            placeholder="选择要加入的成员"
+            style={{ width: 260 }}
+            exclude={items.map((item) => item.user_id)}
+            value={userId || undefined}
+            onChange={(value) => setUserId(value ?? '')}
           />
           <Select
             value={role}

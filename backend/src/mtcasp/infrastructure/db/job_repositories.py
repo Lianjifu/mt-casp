@@ -513,8 +513,14 @@ class ResourceReservationRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def usage_snapshot(self, tenant_id: uuid.UUID) -> dict[str, int]:
-        """当前占用汇总（只统计未释放的预占）。"""
+    def usage_snapshot(
+        self, tenant_id: uuid.UUID, *, project_id: uuid.UUID | None = None
+    ) -> dict[str, int]:
+        """当前占用汇总（只统计未释放的预占）。
+
+        ``project_id`` 给项目级配额用——**按项目切出来的占用**，
+        和租户级的那份不是一回事。
+        """
         stmt = (
             select(
                 func.coalesce(func.sum(ResourceReservationModel.cpu_cores), 0),
@@ -524,16 +530,20 @@ class ResourceReservationRepository:
             .where(ResourceReservationModel.tenant_id == tenant_id)
             .where(ResourceReservationModel.status.in_(ACTIVE_RESERVATION_STATUSES))
         )
+        if project_id is not None:
+            stmt = stmt.where(ResourceReservationModel.project_id == project_id)
         cpu, gpu, mem = self._session.execute(stmt).one()
         return {"cpu_cores": int(cpu), "gpu_count": int(gpu), "mem_mb": int(mem)}
 
-    def active_job_count(self, tenant_id: uuid.UUID) -> int:
+    def active_job_count(self, tenant_id: uuid.UUID, *, project_id: uuid.UUID | None = None) -> int:
         """占用中的任务数（按 job 去重）。"""
         stmt = (
             select(func.count(func.distinct(ResourceReservationModel.job_id)))
             .where(ResourceReservationModel.tenant_id == tenant_id)
             .where(ResourceReservationModel.status.in_(ACTIVE_RESERVATION_STATUSES))
         )
+        if project_id is not None:
+            stmt = stmt.where(ResourceReservationModel.project_id == project_id)
         return int(self._session.execute(stmt).scalar_one())
 
     def pool_usage(self, pool_id: uuid.UUID) -> dict[str, int]:
