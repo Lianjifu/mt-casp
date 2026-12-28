@@ -436,17 +436,6 @@ _SIMULATION_SOFTWARE: tuple[tuple[str, str, str, str, str, str, str, str, dict[s
 )
 
 
-#: 演示集群上"装了什么"。
-#:
-#: **调度器据此判断软件版本能不能派到这个集群**——快照里没有的模块名
-#: 一律判 ``SOFTWARE_UNAVAILABLE``，作业会一直退避重试，永远派不出去。
-#: 目录里摆着 VASP 却没在集群上装，演示就成了摆设。
-DEMO_CLUSTER_MODULES: tuple[str, ...] = (
-    "demo/1.0.0",
-    *sorted({item[6] for item in _SIMULATION_SOFTWARE}),
-)
-
-
 def _seed_simulation_software(
     session: Session,
     *,

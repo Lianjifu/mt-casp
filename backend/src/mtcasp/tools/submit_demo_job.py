@@ -135,11 +135,11 @@ def submit_demo_jobs(
 #: 演示批次的分片数——**够看出是参数扫描，又不至于跑太久**。
 DEMO_BATCH_SHARDS = 12
 
-#: 演示批次的截断能扫描点（eV）。
+#: 演示批次的步数扫描点。
 #:
-#: **按科学惯例铺开**——从收敛下限往上加，尾段加密，
-#: 看得出哪一档开始收敛。
-DEMO_BATCH_ENCUTS: tuple[int, ...] = (300, 350, 400, 450, 500, 520, 540, 560, 580, 600, 650, 700)
+#: **演示集群只装了演示求解器**——目录里的仿真软件是给真实集群用的，
+#: 这里派发不出去。所以扫描点走演示模板的 ``steps`` 参数。
+DEMO_BATCH_STEPS: tuple[int, ...] = (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200)
 
 
 def _pick_template_by_name(session: AdminSession, name: str) -> dict[str, Any] | None:
@@ -159,7 +159,7 @@ def submit_demo_batch(
     *,
     project_slug: str | None,
 ) -> str | None:
-    """提交一个演示批次——一组截断能扫描的分片。
+    """提交一个演示批次——一组步数扫描的分片。
 
     **幂等**——批次名固定，重复执行只会拿回原来那个批次。
     """
@@ -167,12 +167,12 @@ def submit_demo_batch(
     if project is None:
         print("[warn] 项目不存在，演示批次没提交", file=sys.stderr)
         return None
-    template = _pick_template_by_name(session, "结构优化")
+    template = _pick_template_by_name(session, "示例计算")
     if template is None:
-        print("[warn] 没有「结构优化」模板，演示批次没提交", file=sys.stderr)
+        print("[warn] 没有「示例计算」模板，演示批次没提交", file=sys.stderr)
         return None
 
-    name = "截断能收敛扫描"
+    name = "计算步数扫描"
     for existing in _list_items(session.request("GET", "/api/v1/batches")):
         if existing.get("name") == name:
             print(f"演示批次已存在：{existing.get('id')}")
@@ -182,14 +182,14 @@ def submit_demo_batch(
         "project_id": str(project["id"]),
         "template_version_id": str(template["id"]),
         "name": name,
-        # **每个分片一个截断能**——参数网格才是批次的意义所在
+        # **每个分片一个步数**——参数网格才是批次的意义所在
         "param_set": [
             {
                 "index": index,
-                "parameters": {"encut": encut, "ismear": 1, "kpoints": "8x8x8"},
+                "parameters": {"steps": steps},
                 "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
             }
-            for index, encut in enumerate(DEMO_BATCH_ENCUTS[:DEMO_BATCH_SHARDS])
+            for index, steps in enumerate(DEMO_BATCH_STEPS[:DEMO_BATCH_SHARDS])
         ],
         "max_concurrency": 6,
         "priority": 100,
@@ -220,13 +220,12 @@ def submit_demo_workflow(
     if project is None:
         print("[warn] 项目不存在，演示工作流没提交", file=sys.stderr)
         return None
-    optimize = _pick_template_by_name(session, "结构优化")
-    scf = _pick_template_by_name(session, "静态自洽")
-    if optimize is None or scf is None:
-        print("[warn] 缺「结构优化」或「静态自洽」模板，演示工作流没提交", file=sys.stderr)
+    template = _pick_template_by_name(session, "示例计算")
+    if template is None:
+        print("[warn] 没有「示例计算」模板，演示工作流没提交", file=sys.stderr)
         return None
 
-    name = "结构优化到静态自洽"
+    name = "计算到复核"
     for existing in _list_items(session.request("GET", "/api/v1/workflows")):
         if existing.get("name") == name:
             print(f"演示工作流已存在：{existing.get('id')}")
@@ -242,18 +241,18 @@ def submit_demo_workflow(
             "steps": [
                 {
                     "index": 0,
-                    "name": "结构优化",
-                    "template_version_id": str(optimize["id"]),
-                    "parameters": {"encut": 400, "ismear": 1, "kpoints": "8x8x8"},
+                    "name": "初次计算",
+                    "template_version_id": str(template["id"]),
+                    "parameters": {"steps": 100},
                     "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
                     "depends_on": [],
                     "inputs": [],
                 },
                 {
                     "index": 1,
-                    "name": "静态自洽",
-                    "template_version_id": str(scf["id"]),
-                    "parameters": {"encut": 400, "kpoints": "8x8x8"},
+                    "name": "复核计算",
+                    "template_version_id": str(template["id"]),
+                    "parameters": {"steps": 200},
                     "resource_request": {"cpu_cores": 4, "mem_mb": 8192},
                     "depends_on": [0],
                     # **上游产物接到下游输入**——按文件名取，不按下标

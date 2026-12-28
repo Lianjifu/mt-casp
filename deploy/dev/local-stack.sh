@@ -214,13 +214,6 @@ do_up() {
   # shellcheck disable=SC1091
   set -a && source "$RUN_DIR/executor.env" && set +a
   export FAKE_SLURM_STATE="$FAKE_SLURM_STATE"
-  # **集群快照报什么软件可用全靠 `module --available`**——
-  # 快照里没有的模块名一律判 SOFTWARE_UNAVAILABLE，作业会一直退避重试。
-  # 目录里摆着 VASP 却没在集群上装，演示就成了摆设，所以这里把
-  # seed 出来的仿真软件模块一并报上去。
-  export FAKE_SLURM_SOFTWARE="$(
-    "$PYTHON" -c 'from mtcasp.tools.seed import DEMO_CLUSTER_MODULES; print(",".join(DEMO_CLUSTER_MODULES))'
-  )"
   # **module 命令名在 SlurmAdapter 里是硬编码的、不可配**——
   # 集群快照报什么软件可用全靠它，所以假 Slurm 的 bin 必须进 PATH
   export PATH="$FAKE_SLURM_BIN:$PATH"
