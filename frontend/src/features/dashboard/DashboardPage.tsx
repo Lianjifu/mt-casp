@@ -25,7 +25,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { App, Button, Card, Col, List, Progress, Row, Space, Tag, Tooltip, Typography } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { useBatches } from '@/api/batches'
@@ -40,6 +40,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { Page } from '@/components/common/Page'
 import { StatCard } from '@/components/common/StatCard'
 import { StatusTag } from '@/components/common/StatusTag'
+import { useNow } from '@/hooks/useNow'
 import { useHasCapability } from '@/store/auth'
 
 /** 还在流程里的状态——它们占着集群的资源。 */
@@ -469,21 +470,6 @@ export function DashboardPage() {
       ) : null}
     </Page>
   )
-}
-
-/**
- * 墙上时钟。
- *
- * **时长得自己走**——不然"已运行 12 分"永远停在页面打开的那一刻，
- * 用户看着它不动就不会再相信这个数字。
- */
-function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs)
-    return () => window.clearInterval(timer)
-  }, [intervalMs])
-  return now
 }
 
 /** 一句话概括——**先说该处理的**，再说手上有多少东西。 */

@@ -11,28 +11,13 @@ import { useParams } from 'react-router-dom'
 import { useJob } from '@/api/jobs'
 import { Page } from '@/components/common/Page'
 import { StatusTag } from '@/components/common/StatusTag'
+import { failureCategoryLabel } from '@/constants/status'
 import { ArtifactsPanel } from './ArtifactsPanel'
 import { AttemptsPanel } from './AttemptsPanel'
 import { JobActions } from './JobActions'
 import { JobOverview } from './JobOverview'
 import { JobUsagePanel } from './JobUsagePanel'
 import { TimelinePanel } from './TimelinePanel'
-
-/** 失败错误码 → 展示名。 */
-const FAILURE_CATEGORY_LABEL: Record<string, string> = {
-  INPUT_ERROR: '输入错误',
-  PARAM_ERROR: '参数错误',
-  RUNTIME_ERROR: '运行错误',
-  OOM: '内存不足',
-  NOT_CONVERGED: '结果未收敛',
-  NODE_FAILURE: '节点故障',
-  TIMEOUT: '超时',
-  CANCELLED: '已取消',
-  NETWORK: '网络故障',
-  ARCHIVE: '归档失败',
-  PARSE: '解析失败',
-  UNKNOWN: '未知',
-}
 
 export function JobDetailPage() {
   const { jobId = '' } = useParams()
@@ -73,11 +58,11 @@ export function JobDetailPage() {
       actions={<JobActions job={record} />}
     >
       {record.error_message ? (
-        <div style={{ marginBottom: 16 }}>
-          <Typography.Text type="danger">
-            {FAILURE_CATEGORY_LABEL[record.error_code ?? ''] ?? record.error_code ?? '失败'}：
-            {record.error_message}
+        <div className="job-alert" role="alert">
+          <Typography.Text strong type="danger">
+            {record.error_code ? failureCategoryLabel(record.error_code) : '失败'}
           </Typography.Text>
+          <Typography.Text type="danger">{record.error_message}</Typography.Text>
         </div>
       ) : null}
 

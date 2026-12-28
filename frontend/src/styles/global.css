@@ -1218,3 +1218,70 @@ body {
     flex-direction: row;
   }
 }
+
+/* ---- 作业管理 ----
+ *
+ * **一格里的信息分三层**：名字在上，规格与失败原因在下。
+ * 规格是"点进去之前就该知道的"，失败原因是"扫一眼就该发现的"。
+ */
+.job-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.job-cell__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.job-cell__id {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.job-cell__chips {
+  margin-top: 2px;
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.job-cell__chips .ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  padding-inline: 6px;
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+}
+
+.job-cell__error {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* **要处理的行左边一道红**——扫一眼就知道哪几行等着人 */
+.job-row--attention > td:first-child {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+/* **失败横幅**——错误类别与消息分开，别挤在一行里 */
+.job-alert {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+}

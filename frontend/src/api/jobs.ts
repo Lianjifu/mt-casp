@@ -131,6 +131,22 @@ export function useRetryJob(jobId: string) {
 }
 
 /**
+ * 取消任意作业——**作业 ID 由调用时给**。
+ *
+ * 列表页一次要处理多个作业，绑定了 ID 的 ``useCancelJob`` 在列表里没法逐个用。
+ */
+export function useCancelAnyJob() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (jobId: string) => cancelJob(jobId),
+    onSuccess: (_data, jobId) => {
+      void client.invalidateQueries({ queryKey: queryKeys.job(jobId) })
+      void client.invalidateQueries({ queryKey: queryKeys.jobs() })
+    },
+  })
+}
+
+/**
  * 重试任意作业——**作业 ID 由调用时给**。
  *
  * 工作台的"需要处理"列表一行一个作业，重试按钮要能指向不同的作业，

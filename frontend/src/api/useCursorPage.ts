@@ -8,6 +8,10 @@
  * 旧代码到处写 ``pagination={false}`` 再显示一个"还有更多结果"的标签，
  * 却没有任何加载下一页的入口——第 51 条任务永远看不到。
  * 这个 hook 把"累积 + 加载更多"收在一处。
+ *
+ * **刷新与轮询在这里做**——作业列表要看到"运行中"的时长自己走，
+ * 光刷新第一页不够：已经加载过好几页时，轮询要把这些页一起重取，
+ * 否则第一页会覆盖掉后面几页的用户视角。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -22,6 +26,8 @@ export interface CursorPageOptions {
   limit?: number
   /** 是否加载 */
   enabled?: boolean
+  /** 轮询间隔（毫秒）。0 或不填表示不轮询。 */
+  pollInterval?: number
 }
 
 export interface CursorPageResult<T> {
@@ -33,11 +39,15 @@ export interface CursorPageResult<T> {
   loadingMore: boolean
   /** 首次加载 */
   loading: boolean
+  /** 正在刷新（轮询或手动刷新）——不占整张表的加载态 */
+  refreshing: boolean
   error: Error | null
   /** 加载下一页；没有下一页时是空操作 */
   loadMore: () => void
   /** 重新从头加载——筛选条件变了或要刷新时用 */
   reset: () => void
+  /** 把已加载的这几页重取一遍——轮询与手动刷新用 */
+  refresh: () => void
 }
 
 /**
@@ -51,14 +61,17 @@ export function useCursorPage<T>(
   path: string,
   options: CursorPageOptions = {},
 ): CursorPageResult<T> {
-  const { query, limit = 50, enabled = true } = options
+  const { query, limit = 50, enabled = true, pollInterval = 0 } = options
 
   const [items, setItems] = useState<T[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+  /** 已加载了几页——刷新时要把它们一起重取 */
+  const [pages, setPages] = useState(1)
 
   // 筛选条件变了就从头来——key 变了即重置
   const key = JSON.stringify({ path, query: query ?? {}, limit })
@@ -91,6 +104,7 @@ export function useCursorPage<T>(
         setItems((previous) => (append ? [...previous, ...page.items] : page.items))
         setCursor(page.next_cursor)
         setHasMore(Boolean(page.next_cursor))
+        setPages(append ? (count) => count + 1 : 1)
       } catch (caught) {
         if (requestKey.current !== targetKey) {
           return
@@ -107,6 +121,51 @@ export function useCursorPage<T>(
     [key, path],
   )
 
+  /**
+   * 重取已加载的这几页。
+   *
+   * **按顺序走游标**——第二页的游标得从第一页的响应里拿，
+   * 不能拿上一次加载时缓存下来的旧游标。
+   */
+  const refresh = useCallback(async () => {
+    if (inFlight.current) {
+      return
+    }
+    inFlight.current = true
+    const targetKey = key
+    setRefreshing(true)
+    try {
+      const collected: T[] = []
+      let next: string | null = null
+      for (let index = 0; index < pages; index += 1) {
+        const result: Page<T> = await api.get<Page<T>>(path, {
+          query: { ...(query ?? {}), limit, cursor: next ?? undefined },
+        })
+        collected.push(...result.items)
+        next = result.next_cursor
+        if (!next) {
+          break
+        }
+      }
+      if (requestKey.current !== targetKey) {
+        return
+      }
+      setItems(collected)
+      setCursor(next)
+      setHasMore(Boolean(next))
+      setError(null)
+    } catch (caught) {
+      if (requestKey.current !== targetKey) {
+        return
+      }
+      setError(caught instanceof Error ? caught : new Error(String(caught)))
+    } finally {
+      inFlight.current = false
+      setRefreshing(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, path, pages])
+
   // 条件变化 → 丢弃旧结果，从头重载
   useEffect(() => {
     if (currentKey === key) {
@@ -117,6 +176,7 @@ export function useCursorPage<T>(
     setItems([])
     setCursor(null)
     setHasMore(false)
+    setPages(1)
     void load(key, null, false)
   }, [key, currentKey, load])
 
@@ -130,6 +190,20 @@ export function useCursorPage<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, enabled])
 
+  // 轮询——**页面看不见时停**：后台标签页不该一直打接口
+  useEffect(() => {
+    if (!enabled || pollInterval <= 0) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return
+      }
+      void refresh()
+    }, pollInterval)
+    return () => window.clearInterval(timer)
+  }, [enabled, pollInterval, refresh])
+
   const loadMore = useCallback(() => {
     if (!hasMore || !cursor) {
       return
@@ -141,9 +215,10 @@ export function useCursorPage<T>(
     setItems([])
     setCursor(null)
     setHasMore(false)
+    setPages(1)
     requestKey.current = key
     void load(key, null, false)
   }, [load, key])
 
-  return { items, hasMore, loadingMore, loading, error, loadMore, reset }
+  return { items, hasMore, loadingMore, loading, refreshing, error, loadMore, reset, refresh }
 }
