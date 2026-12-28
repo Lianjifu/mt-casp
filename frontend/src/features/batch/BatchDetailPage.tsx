@@ -119,7 +119,7 @@ export function BatchDetailPage() {
       render: (value: number) => <span className="tabular">#{value}</span>,
     },
     {
-      title: '任务',
+      title: '作业',
       dataIndex: 'job_id',
       key: 'job_id',
       render: (value: string) => <a onClick={() => navigate(`/jobs/${value}`)}>{value.slice(0, 8)}</a>,
@@ -194,7 +194,7 @@ export function BatchDetailPage() {
         <Space wrap>
           <Popconfirm
             title="取消整个批次？"
-            description="未派发的分片会被取消，已在跑的任务不受影响。"
+            description="未派发的分片会被取消，已在跑的作业不受影响。"
             okText="取消批次"
             okButtonProps={{ danger: true }}
             cancelText="再想想"
@@ -326,7 +326,7 @@ export function BatchDetailPage() {
       <Card
         size="small"
         className="app-card"
-        title="分片任务"
+        title="分片作业"
         extra={
           <Select
             allowClear
@@ -346,7 +346,7 @@ export function BatchDetailPage() {
           columns={jobColumns}
           dataSource={visibleShards}
           pagination={false}
-          locale={{ emptyText: <EmptyState description="没有分片任务" /> }}
+          locale={{ emptyText: <EmptyState description="没有分片作业" /> }}
         />
         <LoadMore
           hasMore={shards.hasMore}

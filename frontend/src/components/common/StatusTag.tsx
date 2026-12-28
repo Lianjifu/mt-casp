@@ -37,7 +37,7 @@ function iconFor(color: string) {
   }
 }
 
-/** 活跃状态带脉冲——列表里一眼能看出还在跑的任务。 */
+/** 活跃状态带脉冲——列表里一眼能看出还在跑的作业。 */
 const pulseStyle: CSSProperties = {
   animation: 'mtcasp-pulse 1.6s ease-in-out infinite',
 }

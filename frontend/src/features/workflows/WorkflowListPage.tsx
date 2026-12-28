@@ -1,7 +1,7 @@
 /**
  * 工作流列表。
  *
- * **工作流不是新的一等资源**——每一步都是普通任务。
+ * **工作流不是新的一等资源**——每一步都是普通作业。
  * 这里展示的是"这次编排跑得怎么样"，不是步骤的细节。
  */
 
@@ -45,7 +45,7 @@ export function WorkflowListPage() {
   return (
     <Page
       title="工作流引擎"
-      description="把多个模板串成有依赖的流水线；每一步都是普通任务，走同一套调度与计量。"
+      description="把多个模板串成有依赖的流水线；每一步都是普通作业，走同一套调度与计量。"
       actions={
         <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/workflows/new')}>
           新建工作流

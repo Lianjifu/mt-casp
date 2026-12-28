@@ -191,7 +191,7 @@ export function TenantDetailPage() {
               </Typography.Text>
             ) : (
               <Descriptions size="small" column={2}>
-                <Descriptions.Item label="并发任务数">
+                <Descriptions.Item label="并发作业数">
                   <span className="tabular">{q.max_concurrent_jobs || '不限'}</span>
                 </Descriptions.Item>
                 <Descriptions.Item label="CPU 核数">

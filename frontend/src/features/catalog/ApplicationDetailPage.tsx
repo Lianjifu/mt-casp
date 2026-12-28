@@ -1,5 +1,5 @@
 /**
- * 软件详情：版本、可用模板与「用此模板新建任务」。
+ * 软件详情：版本、可用模板与「用此模板新建作业」。
  *
  * **模板的参数 Schema 要能读懂**——JSON Schema 直接贴出来没人看得下去，
  * 这里拆成"参数名 / 类型 / 必填 / 说明"的表格，
@@ -232,7 +232,7 @@ export function ApplicationDetailPage() {
                             navigate(`/jobs/new?templateVersionId=${template.id}`)
                           }
                         >
-                          用此模板新建任务
+                          用此模板新建作业
                         </Button>
                       </Space>
                     </div>

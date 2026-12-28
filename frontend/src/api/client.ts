@@ -66,7 +66,7 @@ export class UnauthorizedError extends ApiError {
 }
 
 export class IdempotencyConflictError extends ApiError {
-  constructor(message = '幂等键对应的内容与已有任务不一致') {
+  constructor(message = '幂等键对应的内容与已有作业不一致') {
     super(409, 'IDEMPOTENCY_KEY_CONFLICT', message)
     this.name = 'IdempotencyConflictError'
   }

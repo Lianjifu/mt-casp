@@ -154,7 +154,7 @@ export function ProjectListPage() {
   return (
     <Page
       title="项目管理"
-      description="项目是数据与权限的边界——任务、文件与用量都挂在项目下。"
+      description="项目是数据与权限的边界——作业、文件与用量都挂在项目下。"
       actions={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={page.reset}>

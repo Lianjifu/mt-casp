@@ -3,7 +3,7 @@
  *
  * **成员与共享是项目这一层的权限边界**——成员决定谁能进项目，
  * 跨组共享决定哪个课题组能"看见"这个项目；两者都只授到项目粒度，
- * 不授任务、不授文件。
+ * 不授作业、不授文件。
  */
 
 import { EditOutlined, TeamOutlined, ShareAltOutlined } from '@ant-design/icons'

@@ -2,7 +2,7 @@
  * 集群管理。
  *
  * **这一页是"调度与执行"的门面**——集群接进来之后，
- * 还能不能接任务，全看这里的心跳、队列压力与可用软件。
+ * 还能不能接作业，全看这里的心跳、队列压力与可用软件。
  *
  * **快照是 Executor 上报的**，没上报过就明说"暂无快照"，
  * 不能拿零值假装队列是空的。
@@ -121,7 +121,7 @@ export function ClustersPage() {
   return (
     <Page
       title="集群管理"
-      description="集群接入控制面；心跳、队列压力与可用软件决定还能不能接任务。"
+      description="集群接入控制面；心跳、队列压力与可用软件决定还能不能接作业。"
       actions={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => void clusters.refetch()}>

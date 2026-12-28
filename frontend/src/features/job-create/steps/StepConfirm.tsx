@@ -62,7 +62,7 @@ export function StepConfirm({ summary }: { summary: ConfirmSummary }) {
         type="info"
         showIcon
         message="提交后不能直接改参数"
-        description="参数错了只能取消后重新提交；同一个幂等键重复提交不会产生第二个任务。"
+        description="参数错了只能取消后重新提交；同一个幂等键重复提交不会产生第二个作业。"
       />
     </Space>
   )

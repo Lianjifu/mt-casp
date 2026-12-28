@@ -2,7 +2,7 @@
  * 输入文件上传。
  *
  * **大文件不走平台中转**：先申请预签名地址，浏览器直传对象存储，
- * 再把产物登记到平台（拿到 `artifact_id`），任务按这个 ID 引用。
+ * 再把产物登记到平台（拿到 `artifact_id`），作业按这个 ID 引用。
  *
  * 上传前在浏览器算一遍 sha256 与登记值比对——传坏了要当场发现，
  * 不能等到集群上校验时才暴露。
@@ -112,7 +112,7 @@ export function FileUploader({
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="small">
       <Typography.Text type="secondary">
-        先选角色，再拖文件进来；上传后平台会登记产物 ID，任务按 ID 引用。
+        先选角色，再拖文件进来；上传后平台会登记产物 ID，作业按 ID 引用。
       </Typography.Text>
       {error ? <Alert type="error" message={error} showIcon /> : null}
       {missing.length > 0 ? (

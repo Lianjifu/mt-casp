@@ -1,11 +1,11 @@
 /**
- * 任务创建向导（五步）。
+ * 作业创建向导（五步）。
  *
  * **草稿存 Zustand + localStorage**——填了一半被叫走，回来不用重填；
  * 幂等键也存草稿里，网络重试复用同一个键，不会重复提交。
  *
  * 错误按错误码分流：配额不足回 Step4，参数不合法回 Step3，
- * 幂等冲突给出"查看已有任务"的入口。
+ * 幂等冲突给出"查看已有作业"的入口。
  *
  * **参数不放进向导的 Form**——字段随步骤切换卸载，值会丢；
  * 参数由 Step3 自己持有并实时回传给草稿。
@@ -101,7 +101,7 @@ export function JobCreatePage() {
     }
     try {
       const result = await submit.mutateAsync(payload)
-      message.success(result.idempotent_replay ? '命中幂等键，返回已有任务' : '任务已提交')
+      message.success(result.idempotent_replay ? '命中幂等键，返回已有作业' : '作业已提交')
       resetDraft()
       navigate(`/jobs/${result.id}`)
     } catch (error) {
@@ -126,7 +126,7 @@ export function JobCreatePage() {
       return
     }
     if (error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
-      message.error('同一幂等键对应的内容与已有任务不一致')
+      message.error('同一幂等键对应的内容与已有作业不一致')
       return
     }
     message.error(error.message)
@@ -153,7 +153,7 @@ export function JobCreatePage() {
   return (
     <>
       <Page
-        title="新建任务"
+        title="新建作业"
         description="五步走完即提交；草稿自动保存，刷新不丢。"
         actions={
           <Button
@@ -216,7 +216,7 @@ export function JobCreatePage() {
             </Button>
           ) : (
             <Button type="primary" loading={submit.isPending} onClick={() => void handleSubmit()}>
-              提交任务
+              提交作业
             </Button>
           )}
         </div>

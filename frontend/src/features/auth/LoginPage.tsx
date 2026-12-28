@@ -69,7 +69,7 @@ const SCOPES: ScopeConfig[] = [
     label: '租户操作员',
     landing: '/',
     title: '租户操作员登录',
-    hint: '提交任务、查看结果与本租户用量',
+    hint: '提交作业、查看结果与本租户用量',
     needsTenant: true,
   },
 ]
@@ -212,7 +212,7 @@ export function LoginPage() {
             一件可预期的事
           </Typography.Title>
           <p className="login-brand__lead">
-            从提交任务到回收结果，全过程的排队、计量与留痕都在一处。
+            从提交作业到回收结果，全过程的排队、计量与留痕都在一处。
           </p>
 
           <div className="login-brand__features">

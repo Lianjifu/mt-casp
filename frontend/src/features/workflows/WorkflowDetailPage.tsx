@@ -101,7 +101,7 @@ export function WorkflowDetailPage() {
         ),
     },
     {
-      title: '任务',
+      title: '作业',
       dataIndex: 'job_id',
       key: 'job_id',
       render: (value: string | null) =>

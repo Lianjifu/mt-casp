@@ -4,7 +4,7 @@
  * **用量与成本在同一时间窗下展示**——两个页面数字对不上是常见投诉，
  * 这里把口径固定在同一处。
  *
- * **只有按月份分组才画趋势**——按项目或按任务分组时横轴不是时间，
+ * **只有按月份分组才画趋势**——按项目或按作业分组时横轴不是时间，
  * 硬画成折线会被读成时间序列，所以那两种分组只给横向分布图。
  */
 
@@ -177,7 +177,7 @@ export function UsagePage() {
 
   const recordColumns: ColumnsType<UsageRecordResponse> = [
     {
-      title: '任务',
+      title: '作业',
       dataIndex: 'job_id',
       key: 'job_id',
       render: (value: string) => <a onClick={() => navigate(`/jobs/${value}`)}>{value.slice(0, 8)}</a>,
@@ -309,7 +309,7 @@ export function UsagePage() {
             onChange={setGroupBy}
             options={[
               { value: 'PROJECT', label: '按项目' },
-              { value: 'JOB', label: '按任务' },
+              { value: 'JOB', label: '按作业' },
               { value: 'MONTH', label: '按月份' },
             ]}
           />
@@ -416,7 +416,7 @@ export function UsagePage() {
       ) : (
         <Card size="small" className="app-card" title="趋势" style={{ marginBottom: 16 }}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            按项目或按任务分组时横轴不是时间，画成折线会被误读成时间序列——切到「按月份」查看趋势。
+            按项目或按作业分组时横轴不是时间，画成折线会被误读成时间序列——切到「按月份」查看趋势。
           </Typography.Text>
         </Card>
       )}

@@ -330,7 +330,7 @@ export function ArtifactSearchPage() {
           <Descriptions.Item label="创建时间">
             {detail?.created_at ? new Date(detail.created_at).toLocaleString('zh-CN') : '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="关联任务">
+          <Descriptions.Item label="关联作业">
             {detail?.job_id ? (
               <a onClick={() => navigate(`/jobs/${detail.job_id}`)}>{detail.job_id}</a>
             ) : (

@@ -55,7 +55,7 @@ export type GroupRole = (typeof GROUP_ROLES)[number]
 export const SHARED_PERMISSIONS = ['VIEW', 'WRITE'] as const
 export type SharedPermission = (typeof SHARED_PERMISSIONS)[number]
 
-/** 任务状态（与后端 `JobStatus` 一致）。 */
+/** 作业状态（与后端 `JobStatus` 一致）。 */
 export const JOB_STATUSES = [
   'CREATED',
   'VALIDATING',

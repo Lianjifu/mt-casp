@@ -1,7 +1,7 @@
 /**
  * 批次列表。
  *
- * **批次不是新的一等资源**——它只是把一批同参数的任务分组管理，
+ * **批次不是新的一等资源**——它只是把一批同参数的作业分组管理，
  * 所以这里只展示汇总与入口。
  *
  * **列表用游标分页**——后端给的是不透明游标，客户端翻页翻不到第 51 个批次。
@@ -127,7 +127,7 @@ export function BatchListPage() {
   return (
     <Page
       title="批量计算"
-      description="同一套模板跑多组参数；每个分片都是一个普通任务。"
+      description="同一套模板跑多组参数；每个分片都是一个普通作业。"
       actions={
         capabilities.includes('batch.create') ? (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/batches/new')}>

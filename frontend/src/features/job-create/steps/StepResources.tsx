@@ -63,7 +63,7 @@ export function StepResources({ value, onChange, quota }: StepResourcesProps) {
               type="error"
               showIcon
               message="超出配额余量"
-              description="把规格调低，或者等别的任务跑完腾出额度。"
+              description="把规格调低，或者等别的作业跑完腾出额度。"
             />
           ) : null}
         </Space>

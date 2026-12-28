@@ -584,7 +584,7 @@ function GettingStarted({
 }) {
   const steps = [
     { title: '建个项目', desc: '项目是数据边界——文件、作业、成员都挂在它下面。', action: '项目管理', path: '/projects' },
-    { title: '传份输入', desc: '输入文件先落到文件管理，任务提交时按产物引用。', action: '文件管理', path: '/files' },
+    { title: '传份输入', desc: '输入文件先落到文件管理，作业提交时按产物引用。', action: '文件管理', path: '/files' },
     {
       title: '提第一个作业',
       desc: '选模板、填参数与资源规格，提交后由调度器派发到集群。',

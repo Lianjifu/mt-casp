@@ -1,4 +1,4 @@
-/** 任务接口。 */
+/** 作业接口。 */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -14,7 +14,7 @@ export type JobListParams = {
   status?: JobStatus[]
   cursor?: string
   limit?: number
-  /** 任务名模糊匹配，也接受完整任务 ID 精确查 */
+  /** 作业名模糊匹配，也接受完整作业 ID 精确查 */
   q?: string
   /** 页面只要数据做映射时可以不拉 */
   enabled?: boolean
@@ -47,7 +47,7 @@ export function fetchJobEvents(jobId: string) {
   return api.get<Schemas['JobEventResponse'][]>(`/api/v1/jobs/${jobId}/events`)
 }
 
-/** 解析结果摘要——任务详情的结果卡数据。 */
+/** 解析结果摘要——作业详情的结果卡数据。 */
 export function fetchJobResults(jobId: string) {
   return api.get<Schemas['JobResultSummaryResponse'][]>(`/api/v1/jobs/${jobId}/results`)
 }
@@ -59,7 +59,7 @@ export function useJobs(params: JobListParams = {}) {
     staleTime: 5_000,
     // 有些页面只要作业名做标签映射，不需要时可以不拉
     enabled: params.enabled !== false,
-    // 列表里只要有活跃任务就轮询；页面不可见时暂停
+    // 列表里只要有活跃作业就轮询；页面不可见时暂停
     refetchInterval: (query) => {
       if (typeof document !== 'undefined' && document.hidden) {
         return false

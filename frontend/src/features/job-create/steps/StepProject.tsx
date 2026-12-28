@@ -18,7 +18,7 @@ export function StepProject({ value, onChange }: StepProjectProps) {
     return (
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="你还没有可用的项目——先建一个项目再提交任务"
+        description="你还没有可用的项目——先建一个项目再提交作业"
       >
         <Button type="primary" icon={<PlusOutlined />} href="/projects">
           去建项目
@@ -32,7 +32,7 @@ export function StepProject({ value, onChange }: StepProjectProps) {
       <Alert
         type="info"
         showIcon
-        message="任务挂在项目下——项目是数据与权限的边界。"
+        message="作业挂在项目下——项目是数据与权限的边界。"
         description="只有你在其中有成员身份的项目会出现在这里。"
       />
       <Select

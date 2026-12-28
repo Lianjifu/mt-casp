@@ -15,7 +15,7 @@ import type { JobResponse } from '@/api/common'
 import { useCancelAnyJob, useRetryAnyJob } from '@/api/jobs'
 import { useAuthStore } from '@/store/auth'
 
-/** 终态之外的任务才需要取消。 */
+/** 终态之外的作业才需要取消。 */
 const CANCELLABLE = ['CREATED', 'VALIDATING', 'QUEUED', 'DISPATCHING', 'SUBMITTED', 'RUNNING']
 const RETRYABLE = ['FAILED', 'CANCELLED', 'REJECTED']
 

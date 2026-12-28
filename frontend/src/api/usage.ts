@@ -27,7 +27,7 @@ export type UsageRecordParams = {
   to?: string
   cursor?: string
   limit?: number
-  /** 按任务过滤——任务详情页要看"这次烧了多少机时" */
+  /** 按作业过滤——作业详情页要看"这次烧了多少机时" */
   job_id?: string
 }
 

@@ -300,7 +300,7 @@ export function QuotasPage() {
   return (
     <Page
       title="配额管理"
-      description="并发任务数、CPU、GPU、内存、存储与周期核时六个维度；0 表示不限。"
+      description="并发作业数、CPU、GPU、内存、存储与周期核时六个维度；0 表示不限。"
       actions={
         <Button icon={<ReloadOutlined />} onClick={() => void overview.refetch()}>
           刷新
@@ -369,7 +369,7 @@ export function QuotasPage() {
           </Typography.Paragraph>
         ) : null}
         <Form form={form} layout="vertical">
-          <Form.Item name="max_concurrent_jobs" label="并发任务数">
+          <Form.Item name="max_concurrent_jobs" label="并发作业数">
             <InputNumber style={{ width: '100%' }} min={0} />
           </Form.Item>
           <Form.Item name="max_cpu_cores" label="CPU 核数">

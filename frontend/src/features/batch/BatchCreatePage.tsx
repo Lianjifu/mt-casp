@@ -203,7 +203,7 @@ export function BatchCreatePage() {
 
   return (
     <>
-      <PageHeader title="新建批次" description="同一套模板跑多组参数；每个分片都是一个普通任务。" />
+      <PageHeader title="新建批次" description="同一套模板跑多组参数；每个分片都是一个普通作业。" />
       <Card>
         <Row gutter={16}>
           <Col span={12}>
