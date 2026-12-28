@@ -400,6 +400,23 @@ class ProjectRepository:
         flush_or_duplicate(self._session, duplicate_message="该用户已是项目成员")
         return ProjectMember(project_id=project_id, user_id=user_id, role=role)
 
+    def list_all_memberships(self, tenant_id: uuid.UUID) -> list[ProjectMember]:
+        """本租户的全部项目成员关系。
+
+        **一次查完**——权限页要列出"每个人在哪些项目、是什么角色"。
+        """
+        stmt = (
+            select(ProjectMemberModel)
+            .join(ProjectModel, ProjectModel.id == ProjectMemberModel.project_id)
+            .where(ProjectModel.tenant_id == tenant_id)
+            .order_by(ProjectMemberModel.project_id, ProjectMemberModel.user_id)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [
+            ProjectMember(project_id=m.project_id, user_id=m.user_id, role=ProjectRole(m.role))
+            for m in models
+        ]
+
     def list_members(self, tenant_id: uuid.UUID, project_id: uuid.UUID) -> list[ProjectMember]:
         """列出项目成员，强制租户作用域（先确认项目归属本租户）。"""
         stmt = (

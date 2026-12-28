@@ -785,6 +785,72 @@ class InvitationResponse(BaseModel):
     created_at: datetime | None = None
 
 
+class CapabilityInfo(BaseModel):
+    """能力说明。**中文名放在后端**——前端不自己抄一份。"""
+
+    code: str
+    label: str
+    #: 业务域——23 个能力平铺一片读不动
+    domain: str
+    description: str
+
+
+class RoleCapabilityRow(BaseModel):
+    """一个角色给哪些能力。"""
+
+    scope: str
+    scope_label: str
+    role: str
+    role_label: str
+    capabilities: list[str]
+
+
+class PermissionMatrixResponse(BaseModel):
+    """角色 × 能力的权威矩阵。"""
+
+    capabilities: list[CapabilityInfo]
+    domains: list[str]
+    roles: list[RoleCapabilityRow]
+    #: 能力解析顺序——从高到低，命中即并入
+    resolution_order: list[str]
+
+
+class MemberGroupRole(BaseModel):
+    """成员在某个课题组里的身份。"""
+
+    group_id: str
+    group_name: str
+    role: str
+    role_label: str
+
+
+class MemberProjectRole(BaseModel):
+    """成员在某个项目里的身份。"""
+
+    project_id: str
+    project_name: str
+    role: str
+    role_label: str
+
+
+class PermissionMemberResponse(BaseModel):
+    """成员持有的全部身份。"""
+
+    user_id: str
+    email: str
+    display_name: str
+    tenant_role: str
+    tenant_role_label: str
+    groups: list[MemberGroupRole] = Field(default_factory=list)
+    projects: list[MemberProjectRole] = Field(default_factory=list)
+
+
+class MembershipRoleUpdate(BaseModel):
+    """改成员在当前租户内的角色。"""
+
+    tenant_role: str = Field(pattern="^(TENANT_ADMIN|RESEARCHER|AUDITOR)$")
+
+
 class QuotaUpdate(BaseModel):
     """设置配额。租户级与项目级共用一份字段。"""
 

@@ -582,6 +582,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/permissions/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix
+         * @description 角色 → 能力 的权威映射。
+         *
+         *     **任何租户成员都能看**——知道规则比不知道好，
+         *     权限不透明只会让人反复来问管理员。
+         */
+        get: operations["get_matrix_api_v1_permissions_matrix_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/permissions/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Members
+         * @description 本租户每个人持有的全部身份。
+         *
+         *     **租户角色、课题组角色、项目角色一起给**——
+         *     权限是这四条路径叠加出来的，只给一条就解释不了"他为什么能"。
+         */
+        get: operations["list_members_api_v1_permissions_members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/permissions/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Member Role
+         * @description 改成员在当前租户内的角色。
+         *
+         *     **只能改租户角色**——项目角色与组角色在各自的页面改，
+         *     那是两种授权维度，混在一起会看不清是谁给谁的权限。
+         *
+         *     一道护栏：**不能降级最后一个租户管理员**——
+         *     租户不能没有管理员，降到没有人能升回来就卡死了。
+         *
+         *     **改自己的角色是允许的**——只要租户里还有别的管理员，
+         *     自己让位是正常的交接；被挡住的只有"最后一个管理员想降自己"。
+         */
+        put: operations["update_member_role_api_v1_permissions_members__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifacts": {
         parameters: {
             query?: never;
@@ -2797,6 +2872,20 @@ export interface components {
             parent_id?: string | null;
         };
         /**
+         * CapabilityInfo
+         * @description 能力说明。**中文名放在后端**——前端不自己抄一份。
+         */
+        CapabilityInfo: {
+            /** Code */
+            code: string;
+            /** Label */
+            label: string;
+            /** Domain */
+            domain: string;
+            /** Description */
+            description: string;
+        };
+        /**
          * ChangePasswordRequest
          * @description 改密码请求。
          *
@@ -3885,6 +3974,42 @@ export interface components {
          * @enum {string}
          */
         LoginScope: "PLATFORM_ADMIN" | "TENANT_ADMIN" | "TENANT_OPERATOR";
+        /**
+         * MemberGroupRole
+         * @description 成员在某个课题组里的身份。
+         */
+        MemberGroupRole: {
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Role */
+            role: string;
+            /** Role Label */
+            role_label: string;
+        };
+        /**
+         * MemberProjectRole
+         * @description 成员在某个项目里的身份。
+         */
+        MemberProjectRole: {
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Role */
+            role: string;
+            /** Role Label */
+            role_label: string;
+        };
+        /**
+         * MembershipRoleUpdate
+         * @description 改成员在当前租户内的角色。
+         */
+        MembershipRoleUpdate: {
+            /** Tenant Role */
+            tenant_role: string;
+        };
         /** Page[ArtifactResponse] */
         Page_ArtifactResponse_: {
             /** Items */
@@ -3983,6 +4108,40 @@ export interface components {
         PasswordReset: {
             /** Password */
             password: string;
+        };
+        /**
+         * PermissionMatrixResponse
+         * @description 角色 × 能力的权威矩阵。
+         */
+        PermissionMatrixResponse: {
+            /** Capabilities */
+            capabilities: components["schemas"]["CapabilityInfo"][];
+            /** Domains */
+            domains: string[];
+            /** Roles */
+            roles: components["schemas"]["RoleCapabilityRow"][];
+            /** Resolution Order */
+            resolution_order: string[];
+        };
+        /**
+         * PermissionMemberResponse
+         * @description 成员持有的全部身份。
+         */
+        PermissionMemberResponse: {
+            /** User Id */
+            user_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string;
+            /** Tenant Role */
+            tenant_role: string;
+            /** Tenant Role Label */
+            tenant_role_label: string;
+            /** Groups */
+            groups?: components["schemas"]["MemberGroupRole"][];
+            /** Projects */
+            projects?: components["schemas"]["MemberProjectRole"][];
         };
         /**
          * PriceBookCreate
@@ -4505,6 +4664,22 @@ export interface components {
              * @default 100
              */
             weight: number;
+        };
+        /**
+         * RoleCapabilityRow
+         * @description 一个角色给哪些能力。
+         */
+        RoleCapabilityRow: {
+            /** Scope */
+            scope: string;
+            /** Scope Label */
+            scope_label: string;
+            /** Role */
+            role: string;
+            /** Role Label */
+            role_label: string;
+            /** Capabilities */
+            capabilities: string[];
         };
         /**
          * SessionAccessResponse
@@ -6324,6 +6499,108 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_api_v1_permissions_matrix_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionMatrixResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_members_api_v1_permissions_members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionMemberResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_member_role_api_v1_permissions_members__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MembershipRoleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionMemberResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

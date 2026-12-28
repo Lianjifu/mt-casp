@@ -2168,6 +2168,228 @@
         }
       }
     },
+    "/api/v1/permissions/matrix": {
+      "get": {
+        "tags": [
+          "permissions"
+        ],
+        "summary": "Get Matrix",
+        "description": "角色 → 能力 的权威映射。\n\n**任何租户成员都能看**——知道规则比不知道好，\n权限不透明只会让人反复来问管理员。",
+        "operationId": "get_matrix_api_v1_permissions_matrix_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionMatrixResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/permissions/members": {
+      "get": {
+        "tags": [
+          "permissions"
+        ],
+        "summary": "List Members",
+        "description": "本租户每个人持有的全部身份。\n\n**租户角色、课题组角色、项目角色一起给**——\n权限是这四条路径叠加出来的，只给一条就解释不了\"他为什么能\"。",
+        "operationId": "list_members_api_v1_permissions_members_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PermissionMemberResponse"
+                  },
+                  "title": "Response List Members Api V1 Permissions Members Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/permissions/members/{user_id}": {
+      "put": {
+        "tags": [
+          "permissions"
+        ],
+        "summary": "Update Member Role",
+        "description": "改成员在当前租户内的角色。\n\n**只能改租户角色**——项目角色与组角色在各自的页面改，\n那是两种授权维度，混在一起会看不清是谁给谁的权限。\n\n一道护栏：**不能降级最后一个租户管理员**——\n租户不能没有管理员，降到没有人能升回来就卡死了。\n\n**改自己的角色是允许的**——只要租户里还有别的管理员，\n自己让位是正常的交接；被挡住的只有\"最后一个管理员想降自己\"。",
+        "operationId": "update_member_role_api_v1_permissions_members__user_id__put",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipRoleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionMemberResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/artifacts": {
       "get": {
         "tags": [
@@ -11309,6 +11531,35 @@
         ],
         "title": "Body_upload_file_api_v1_projects__project_id__files_post"
       },
+      "CapabilityInfo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "label",
+          "domain",
+          "description"
+        ],
+        "title": "CapabilityInfo",
+        "description": "能力说明。**中文名放在后端**——前端不自己抄一份。"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -13550,6 +13801,79 @@
         "title": "LoginScope",
         "description": "登录身份。\n\n**三个入口对应三张能力表**——平台管理员管全局，\n租户管理员管本租户，租户操作员只管自己的项目。"
       },
+      "MemberGroupRole": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "group_name": {
+            "type": "string",
+            "title": "Group Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id",
+          "group_name",
+          "role",
+          "role_label"
+        ],
+        "title": "MemberGroupRole",
+        "description": "成员在某个课题组里的身份。"
+      },
+      "MemberProjectRole": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "project_name",
+          "role",
+          "role_label"
+        ],
+        "title": "MemberProjectRole",
+        "description": "成员在某个项目里的身份。"
+      },
+      "MembershipRoleUpdate": {
+        "properties": {
+          "tenant_role": {
+            "type": "string",
+            "pattern": "^(TENANT_ADMIN|RESEARCHER|AUDITOR)$",
+            "title": "Tenant Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_role"
+        ],
+        "title": "MembershipRoleUpdate",
+        "description": "改成员在当前租户内的角色。"
+      },
       "Page_ArtifactResponse_": {
         "properties": {
           "items": {
@@ -13877,6 +14201,95 @@
         ],
         "title": "PasswordReset",
         "description": "重置密码。"
+      },
+      "PermissionMatrixResponse": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityInfo"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Domains"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleCapabilityRow"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "resolution_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Resolution Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capabilities",
+          "domains",
+          "roles",
+          "resolution_order"
+        ],
+        "title": "PermissionMatrixResponse",
+        "description": "角色 × 能力的权威矩阵。"
+      },
+      "PermissionMemberResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "tenant_role": {
+            "type": "string",
+            "title": "Tenant Role"
+          },
+          "tenant_role_label": {
+            "type": "string",
+            "title": "Tenant Role Label"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/MemberGroupRole"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/MemberProjectRole"
+            },
+            "type": "array",
+            "title": "Projects"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "email",
+          "display_name",
+          "tenant_role",
+          "tenant_role_label"
+        ],
+        "title": "PermissionMemberResponse",
+        "description": "成员持有的全部身份。"
       },
       "PriceBookCreate": {
         "properties": {
@@ -14868,6 +15281,43 @@
         ],
         "title": "ResourcePoolResponse",
         "description": "资源池响应。"
+      },
+      "RoleCapabilityRow": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "scope_label": {
+            "type": "string",
+            "title": "Scope Label"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "scope_label",
+          "role",
+          "role_label",
+          "capabilities"
+        ],
+        "title": "RoleCapabilityRow",
+        "description": "一个角色给哪些能力。"
       },
       "SessionAccessResponse": {
         "properties": {

@@ -32,6 +32,7 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 
 import {
   useAcceptInvitation,
@@ -75,6 +76,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function MembersPage() {
   const { message } = App.useApp()
+  const navigate = useNavigate()
   const users = useTenantUsers()
   const groups = useGroups()
   const invitations = useTenantInvitations()
@@ -265,7 +267,14 @@ export function MembersPage() {
       </Row>
 
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <Card title="成员目录" size="small" className="app-card">
+        <Card
+          title="成员目录"
+          size="small"
+          className="app-card"
+          extra={
+            <a onClick={() => navigate('/admin/permissions')}>去权限管理调整角色</a>
+          }
+        >
           <Table
             size="small"
             className="app-table"

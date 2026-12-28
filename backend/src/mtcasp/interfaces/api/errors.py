@@ -26,6 +26,8 @@ class ErrorCode(StrEnum):
     PROJECT_FORBIDDEN = "PROJECT_FORBIDDEN"
     NOT_FOUND = "NOT_FOUND"
     IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT"
+    #: 一般性冲突——不是幂等键问题，而是"当前状态不允许这个动作"
+    OPERATION_CONFLICT = "OPERATION_CONFLICT"
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
     RESOURCE_UNAVAILABLE = "RESOURCE_UNAVAILABLE"
     TEMPLATE_INVALID = "TEMPLATE_INVALID"
@@ -59,6 +61,7 @@ __all__ = [
     "ErrorResponse",
     "ForbiddenError",
     "NotFoundError",
+    "OperationConflictError",
     "PlatformError",
     "QuotaExceededError",
     "RateLimitedError",
@@ -103,6 +106,22 @@ class NotFoundError(PlatformError):
 class ForbiddenError(PlatformError):
     def __init__(self, message: str = "无权访问该资源") -> None:
         super().__init__(message, code=ErrorCode.TENANT_FORBIDDEN, status_code=403)
+
+
+class OperationConflictError(PlatformError):
+    """当前状态不允许这个动作。
+
+    **与幂等键冲突分开**——``ConflictError`` 走的是幂等那条路，
+    这里的冲突跟幂等无关，套用那个错误码会误导调用方。
+    """
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            message,
+            details=details,
+            code=ErrorCode.OPERATION_CONFLICT,
+            status_code=409,
+        )
 
 
 class UnauthorizedError(PlatformError):

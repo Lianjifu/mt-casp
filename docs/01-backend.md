@@ -1086,6 +1086,11 @@ GET    /api/v1/invitations/tenant         本租户发出的邀请（租户管�
 POST   /api/v1/invitations                 发邀请（按邮箱；作用域 TENANT | GROUP）
 POST   /api/v1/invitations/{id}/accept     接受邀请（接受即加入租户与作用域）
 DELETE /api/v1/invitations/{id}            撤销邀请
+GET    /api/v1/permissions/matrix          角色 × 能力矩阵（后端权威，含能力中文名与业务域）
+GET    /api/v1/permissions/members         本租户成员持有的全部身份（租户/组/项目角色）
+PUT    /api/v1/permissions/members/{user_id}
+                                        改成员的租户角色（租户管理员；
+                                        不能降级最后一个租户管理员）
 DELETE /api/v1/projects/{project_id}/members/{user_id}
 ```
 

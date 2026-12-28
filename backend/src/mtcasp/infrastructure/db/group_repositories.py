@@ -199,6 +199,24 @@ class GroupRepository:
         self._session.flush()
         return True
 
+    def list_all_memberships(self, tenant_id: uuid.UUID) -> list[GroupMember]:
+        """本租户的全部组成员关系。
+
+        **一次查完**——权限页要列出"每个人在哪些组、是什么角色"，
+        逐组查会变成 N+1 次往返。
+        """
+        stmt: Select[Any] = (
+            select(GroupMemberModel)
+            .join(GroupModel, GroupModel.id == GroupMemberModel.group_id)
+            .where(GroupModel.tenant_id == tenant_id)
+            .order_by(GroupMemberModel.group_id, GroupMemberModel.user_id)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [
+            GroupMember(group_id=m.group_id, user_id=m.user_id, role=GroupRole(m.role))
+            for m in models
+        ]
+
     def list_user_groups(self, tenant_id: uuid.UUID, user_id: uuid.UUID) -> list[Group]:
         """用户所属的课题组。"""
         stmt = (

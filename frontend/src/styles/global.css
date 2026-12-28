@@ -1758,3 +1758,61 @@ body {
   gap: var(--sp-3);
   flex-wrap: wrap;
 }
+
+/* ---- 权限管理 ----
+ *
+ * **能力清单按业务域分块**——23 个能力平铺一片读不动，
+ * 一个域一块，块内一条一行。
+ */
+.perm-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--sp-4);
+}
+
+.perm-list__group {
+  min-width: 0;
+}
+
+.perm-list__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: var(--sp-2);
+}
+
+.perm-list__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.perm-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.perm-list__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--border-subtle);
+}
+
+.perm-list__label {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.perm-list__code {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
