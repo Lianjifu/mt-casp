@@ -1213,6 +1213,10 @@ GET    /api/v1/projects/{project_id}/files/{id}/download-url  取限时下载 UR
   用 `parent_id` 自引用形成树。少一张表就少一处"两边的目录对不上"的可能。
 - **同目录不能重名**：根目录与子目录各一个部分唯一索引——
   Postgres 里 `NULL` 不等于 `NULL`，混在一个约束里根目录会漏判重名。
+- **下载要带文件名**：预签名地址返回 `Content-Disposition: attachment`，
+  同时给 ASCII 兜底名与 RFC 5987 的 UTF-8 名。
+  不带的话浏览器会把文件当纯文本直接打开——用户点了"下载"，
+  看到的是个标签页，不是存下来的文件。
 - **删目录要自己清对象存储**：数据库靠 `ON DELETE CASCADE` 删行，
   但对象存储里的字节不会跟着走，得逐个删。
 

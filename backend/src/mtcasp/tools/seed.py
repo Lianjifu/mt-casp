@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 import uuid
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -137,6 +138,7 @@ def _seed(
     if tenant.id not in roles:
         memberships.add(tenant_id=tenant.id, user_id=user.id, role=tenant_role)
 
+    project = None
     if project_slug and project_name:
         projects = ProjectRepository(session)
         project = projects.get_by_slug(tenant.id, project_slug)
@@ -156,9 +158,10 @@ def _seed(
         # **把用户加进已存在的项目**——租户层的「研究者」本身没有任何能力，
         # 能力来自项目角色。不加进项目的话，这个账号登进来什么都干不了。
         projects = ProjectRepository(session)
-        project = projects.get_by_slug(tenant.id, join_project_slug)
-        if project is None:
+        joined = projects.get_by_slug(tenant.id, join_project_slug)
+        if joined is None:
             raise NotFoundError(f"项目不存在: {join_project_slug}")
+        project = joined
         existing = {member.user_id for member in projects.list_members(tenant.id, project.id)}
         if user.id not in existing:
             projects.add_member(project_id=project.id, user_id=user.id, role=project_role)
@@ -167,6 +170,14 @@ def _seed(
         _seed_example_software(session, tenant_id=tenant.id, solver_path=solver_path)
 
     _seed_demo_knowledge_base(session, tenant_id=tenant.id, created_by=user.id)
+
+    if project is not None:
+        _seed_demo_files(
+            session,
+            tenant_id=tenant.id,
+            project_id=project.id,
+            created_by=user.id,
+        )
 
     print(
         f"就绪：租户 {tenant.slug} / 用户 {user.email} / "
@@ -177,23 +188,36 @@ def _seed(
 #: 演示知识库里的那份材料。**放的是真内容**——
 #: 空库登进来看到空知识库，没人知道这东西能干什么。
 _DEMO_KNOWLEDGE_DOCUMENT = """\
-mt-casp 平台使用说明（演示材料）
+第一性原理计算参数手册（演示材料）
 
-一、平台做什么
-mt-casp 是多租户的科研算力调度平台。租户之间数据隔离，课题组是组织与授权维度，
-项目才是数据边界。任务提交后由调度器派发到集群执行，产物按保留策略归档。
+一、截断能 ENCUT 怎么定
+ENCUT 决定平面波基组的截断能量，单位 eV。经验值：轻元素 300~400 eV，
+含过渡金属与第一行元素取 450~520 eV。做收敛测试时按 50 eV 一档往上加，
+总能量变化小于 1 meV/atom 即可停。
+Fe bcc 的收敛测试结果显示 520 eV 已经收敛，参考 02_Fe_bcc_晶格收敛/convergence.csv。
 
-二、怎么提任务
-在「作业管理」里新建作业：先选项目与模板，再填参数与资源规格，
-最后确认输入文件。提交后任务进入队列，调度器按配额与资源池容量派发。
+二、k 点网格
+布里渊区取样用 Monkhorst-Pack 网格，k 点间距建议控制在 0.02 1/Å 以内。
+金属体系必须加展宽（ISMEAR=1、SIGMA=0.05）或用半占据，
+否则费米面附近会出现错误的占据。绝缘体与半导体用 ISMEAR=0、SIGMA=0.05。
+k 点数不够是最常见的"结果不对但没报错"原因。
 
-三、怎么找结果
-任务结束后产物进入数据管理（产物检索），可按项目、类型、元数据过滤，
-再按保留策略决定留多久。保留期外由协调器按周期清理。
+三、结构优化收敛判据
+电子自洽 EDIFF 取 1E-6，力收敛 EDIFFG 取 -0.02 eV/Å。
+能量变化连续三步小于 1E-4 eV 且最大受力小于判据，才算收敛。
+达到 NSW 上限仍未收敛，说明力判据过紧或者初始结构离极小值太远，
+先跑一次 NSW=20 的粗优化。
 
-四、临时手动调试
-交互式会话会临时分配一台带时限的计算节点，在时限内开放 SSH 与 Web 终端，
-适合手动调参和实时查看仿真过程。时限到了节点自动回收，不等人。
+四、不收敛怎么办
+按顺序排查：先看 DOSCAR 有没有带隙或简并导致的震荡，再看 ENCUT 是否够、
+k 点是否够，最后才考虑换泛函或者换赝势。看到 "reached required accuracy"
+才算真的停下来了。
+
+五、批量算例怎么排
+一组参数扫描不要一个一个手动提交。先写好目录结构，
+用数组任务（#SBATCH --array）一次把参数扫完，
+结果按数组编号落到不同目录，失败的那几个单独重跑。
+平台上的批量计算功能就是干这件事的。
 """
 
 
@@ -209,23 +233,23 @@ def _seed_demo_knowledge_base(
     from mtcasp.interfaces.api.routers.knowledge_bases import split_into_chunks
 
     bases = KnowledgeBaseRepository(session)
-    base = bases.get_by_slug(tenant_id=tenant_id, slug="demo-handbook")
+    base = bases.get_by_slug(tenant_id=tenant_id, slug="dft-parameters")
     if base is None:
         base = bases.create(
             tenant_id=tenant_id,
-            slug="demo-handbook",
-            name="平台使用手册",
-            description="演示用的平台说明材料",
+            slug="dft-parameters",
+            name="第一性原理参数手册",
+            description="截断能、k 点与收敛判据的取值依据",
             created_by=created_by,
         )
 
     documents = KnowledgeDocumentRepository(session)
     existing = {document.title for document in documents.list_for_base(knowledge_base_id=base.id)}
-    if "平台使用说明（演示材料）" in existing:
+    if "第一性原理计算参数手册（演示材料）" in existing:
         return
     document = documents.create(
         knowledge_base_id=base.id,
-        title="平台使用说明（演示材料）",
+        title="第一性原理计算参数手册（演示材料）",
         source="MANUAL",
         created_by=created_by,
     )
@@ -367,6 +391,98 @@ def main() -> None:
         project_role=ProjectRole(args.project_role),
     )
     sys.exit(0)
+
+
+
+
+#: 演示文件的内容类型。**按扩展名猜**——对象存储要记 MIME，
+#: 下载时浏览器才知道该怎么处理。
+_CONTENT_TYPES = {
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".json": "application/json",
+    ".sh": "text/x-shellscript",
+    ".sbatch": "text/x-shellscript",
+    ".dat": "text/plain",
+    ".conf": "text/plain",
+    ".spec": "text/plain",
+}
+
+
+def _seed_demo_files(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    created_by: uuid.UUID,
+) -> None:
+    """在项目里造一棵演示文件树（幂等）。
+
+    **内容是真的科学计算输入输出**——INCAR、KPOINTS、POSCAR、提交脚本、
+    收敛表、能带数据。演示环境里放几个"截图.png"之类的，
+    文件管理页一眼就看出是凑数的。
+    """
+    from mtcasp.infrastructure.db.file_repositories import ProjectFileRepository
+    from mtcasp.infrastructure.object_storage.client import build_object_storage
+    from mtcasp.settings import get_settings
+    from mtcasp.tools.demo_files import COMMON_DIR, DEMO_FILES
+
+    files = ProjectFileRepository(session)
+    # **已经建过就不再来一遍**——重复 seed 不该造出第二棵树
+    existing = {item.name for item in files.list_children(
+        tenant_id=tenant_id, project_id=project_id
+    )}
+    if COMMON_DIR in existing:
+        return
+
+    try:
+        storage = build_object_storage(get_settings())
+    except OSError as exc:
+        # **对象存储不可写就不造文件**——演示文件是加分项，
+        # 不能因为它把整个 seed 拖垮（测试环境里存储根目录常常是只读的）
+        print(f"[warn] 对象存储不可用，演示文件树没建：{exc}", file=sys.stderr)
+        return
+
+    folder_ids: dict[str, uuid.UUID] = {}
+    for folder_name in dict.fromkeys(folder for folder, _name, _body in DEMO_FILES):
+        if folder_name in existing:
+            continue
+        folder = files.create_folder(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            parent_id=None,
+            name=folder_name,
+            created_by=created_by,
+        )
+        folder_ids[folder_name] = folder.id
+
+    for folder_name, filename, body in DEMO_FILES:
+        parent_id = folder_ids.get(folder_name)
+        if parent_id is None:
+            continue
+        file_id = uuid.uuid4()
+        object_key = f"files/{tenant_id}/{project_id}/{file_id}/{filename}"
+        suffix = Path(filename).suffix.lower()
+        try:
+            info = storage.put(
+                object_key,
+                body.encode("utf-8"),
+                content_type=_CONTENT_TYPES.get(suffix, "text/plain"),
+            )
+        except OSError as exc:
+            print(f"[warn] 写 {filename} 失败，演示文件树没建全：{exc}", file=sys.stderr)
+            return
+        files.create_file(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            parent_id=parent_id,
+            name=filename,
+            object_key=object_key,
+            size_bytes=info.size,
+            content_type=info.content_type,
+            checksum_sha256=info.checksum_sha256,
+            created_by=created_by,
+        )
 
 
 if __name__ == "__main__":

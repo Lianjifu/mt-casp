@@ -15,6 +15,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -168,6 +169,17 @@ def register_file(
     )
 
 
+def _content_disposition(filename: str) -> str:
+    """下载要带文件名。
+
+    **不带的话浏览器会当纯文本直接打开**——用户点了"下载"，
+    看到的是一个标签页，不是存下来的文件。
+    文件名可能是中文，所以同时给一个 ASCII 兜底名与 RFC 5987 的 UTF-8 名。
+    """
+    ascii_name = filename.encode("ascii", "ignore").decode().strip() or "download"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 @router.get("/local")
 def download_local(
     key: Annotated[str, Query()],
@@ -181,7 +193,12 @@ def download_local(
         content = storage.get(key)
     except StorageError:
         return JSONResponse(status_code=404, content={"error": "对象不存在"})
-    return Response(content=content, media_type="application/octet-stream")
+    filename = key.rsplit("/", 1)[-1]
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": _content_disposition(filename)},
+    )
 
 
 @router.put("/local")

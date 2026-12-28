@@ -392,7 +392,15 @@ export function FileManagerPage() {
     }
     try {
       const { url } = await fetchDownloadUrl(projectId, node.id)
-      window.open(url, '_blank')
+      // **用锚点触发，不用 window.open**——新标签页会被弹窗拦截器挡掉，
+      // 挡掉就变成"点了没反应"。后端也会带上 Content-Disposition，
+      // 这里是同源下载的兜底文件名。
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = node.name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
     } catch (error) {
       message.error(error instanceof Error ? error.message : '取下载地址失败')
     }

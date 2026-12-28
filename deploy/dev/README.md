@@ -116,6 +116,23 @@ cd frontend && pnpm install
 求解器路径由 `--solver-path` 指定，默认 `/tmp/mtcasp-dev/solver/demo-solver.sh`，
 `local-stack.sh` 会把 `demo-solver.sh` 拷到那里。
 
+### 演示文件树
+
+seed 还会给「第一性原理」项目造一棵文件树，**内容是真的科学计算输入输出**——
+INCAR、KPOINTS、POSCAR、提交脚本、收敛表、能带与态密度数据。
+演示环境里放几个"截图.png""说明文档.md"之类的，
+文件管理页一眼就看出是凑数的。
+
+```
+01_公共流程与势函数/   README.md  INCAR.common  run_vasp.sbatch  POTCAR.spec
+02_Fe_bcc_晶格收敛/    INCAR  KPOINTS  POSCAR  submit.sbatch  convergence.csv  OUTCAR.summary
+03_Si_声子与热输运/    INCAR  KPOINTS  POSCAR  phonopy.conf  band.dat
+04_NaCl_岩盐_能带/     INCAR  KPOINTS  POSCAR  dos.dat
+```
+
+目录名前的序号就是跑的顺序——先收敛，再声子，最后校准。
+内容定义在 `backend/src/mtcasp/tools/demo_files.py`。
+
 ## 常见问题
 
 **任务一直 `QUEUED`**
