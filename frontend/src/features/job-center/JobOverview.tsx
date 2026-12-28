@@ -87,8 +87,9 @@ function ValidationBlock({ validation }: { validation: Record<string, unknown> }
 
   const passed = converged === true || status === 'CONVERGED'
   const statusLabel = COMPUTATION_STATUS[status]?.label ?? status
+  const conclusion = passed ? '全部规则通过' : '有规则未通过'
   // **理由与结论重复时就不重复说**——"全部规则通过"出现两次没有意义
-  const showReason = reason !== '' && reason !== statusLabel
+  const showReason = reason !== '' && reason !== statusLabel && reason !== conclusion
 
   const ruleColumns: ColumnsType<ValidationRule> = [
     { title: '指标', dataIndex: 'metric', key: 'metric', render: (v?: string) => v ?? '—' },
@@ -138,7 +139,7 @@ function ValidationBlock({ validation }: { validation: Record<string, unknown> }
   return (
     <div className="job-validation">
       <Space size={8} wrap>
-        <Tag color={passed ? 'success' : 'error'}>{passed ? '全部规则通过' : '有规则未通过'}</Tag>
+        <Tag color={passed ? 'success' : 'error'}>{conclusion}</Tag>
         {status ? <Tag>{statusLabel}</Tag> : null}
         {showReason ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
