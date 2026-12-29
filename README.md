@@ -12,7 +12,7 @@
   <a href="#快速开始"><img alt="Quick Start" src="https://img.shields.io/badge/Quick%20Start-5%20min-6828d8?style=for-the-badge" /></a>
   <a href="#功能模块"><img alt="API Paths" src="https://img.shields.io/badge/API%20Paths-105-f87818?style=for-the-badge" /></a>
   <a href="#技术架构"><img alt="Tables" src="https://img.shields.io/badge/Tables-46-0f766e?style=for-the-badge" /></a>
-  <a href="#部署与校验"><img alt="Tests" src="https://img.shields.io/badge/Tests-683%20passed-brightgreen?style=for-the-badge" /></a>
+  <a href="#部署与校验"><img alt="Tests" src="https://img.shields.io/badge/Tests-684%20passed-brightgreen?style=for-the-badge" /></a>
 </p>
 
 <p align="center">
@@ -50,7 +50,7 @@ Slurm 负责节点分配与进程管理。
 | 按 sacct 记账、按单价算账的用量与成本 | 自己估一个核时数就当账本的统计 |
 
 **当前状态**：后端全链路与前端门户 / 管理后台均已实现并通过验证
-（683 条用例、46 张表、105 条对外路径、38 个前端页面）；
+（684 条用例、46 张表、105 条对外路径、38 个前端页面）；
 真实集群接入尚未验证，边界见 [当前边界](#当前边界)。
 
 ---
@@ -272,10 +272,17 @@ python -m mtcasp.entrypoints.api
 
 | 造了什么 | 走的哪条路 |
 | --- | --- |
-| 一个月的历史作业与用量 | 作业 → 尝试 → 调度器记账（`record_attempt_usage`），成本按价簿算 |
-| 一个 12 分片的步数扫描批次 | 参数网格生成分片 → 派发 → 采集，12 个分片各自带不同的 `steps` |
-| 一条两步工作流 | 第一步「初次计算」产出 `result.txt`，第二步「复核计算」把它当输入读进来（产物里的上游指标会带进下一步） |
+| 两个租户、四个项目、五个课题组、十一个用户 | 租户 → 用户 → 成员 → 项目 → 课题组，每一步都过一遍真实的授权模型 |
+| 每个项目一个月的历史作业与用量 | 作业 → 尝试 → 调度器记账（`record_attempt_usage`），成本按价簿算 |
+| 四个 12 分片的步数扫描批次 | 参数网格生成分片 → 派发 → 采集，12 个分片各自带不同的 `steps` |
+| 四条两步工作流 | 第一步「初次计算」产出 `result.txt`，第二步「复核计算」把它当输入读进来（产物里的上游指标会带进下一步） |
+| 四个知识库、十三篇材料 | 收敛判据、建模清单、验收标准——正文是从正经计算里攒下来的，不是占位文字 |
+| 三个交互式会话 | 一个真的开着节点（Web 终端与 SSH 接入信息都是真的）、一个已过期、一个分配失败 |
+| 两个集群、三个资源池、五本价簿 | 一个健康集群在跑、一个维护中；租户级协议价压住全局价 |
 | 8 个仿真软件与模板 | VASP / Quantum ESPRESSO / LAMMPS …… 目录里的软件与模板，作业按模板的参数提交 |
+
+> 补数据的命令是 `python -m mtcasp.tools.seed_demo_data`，幂等——
+> 重复执行不会造出第二份。
 
 详见 [deploy/dev/README.md](deploy/dev/README.md)。
 
@@ -404,7 +411,7 @@ python -m mtcasp.entrypoints.api
 
 | 检查 | 结果 |
 | --- | --- |
-| `pytest`（全量，含集成与端到端） | **683 passed** |
+| `pytest`（全量，含集成与端到端） | **684 passed** |
 | `ruff check` / `ruff format --check` | 通过 |
 | `mypy --strict` | 通过（167 个源文件，domain 层零 `Any`） |
 | `alembic upgrade head` / `downgrade` / `check` | 往返成功，无漂移 |

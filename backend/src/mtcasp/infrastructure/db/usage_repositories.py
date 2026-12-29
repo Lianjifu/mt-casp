@@ -366,6 +366,22 @@ class PriceBookRepository:
         self._session.flush()
         return _to_price_book(model)
 
+    def set_scope(
+        self, price_book_id: uuid.UUID, *, scope_type: str, scope_id: uuid.UUID | None
+    ) -> PriceBook:
+        """改价簿的作用域。
+
+        **作用域决定它压不压得住全局价**——挂错租户，
+        另一个租户的成本就会按这本价算。
+        """
+        model = self._session.get(PriceBookModel, price_book_id)
+        if model is None:
+            raise LookupError("价簿不存在")
+        model.scope_type = scope_type
+        model.scope_id = scope_id
+        self._session.flush()
+        return _to_price_book(model)
+
     def add_item(
         self,
         *,

@@ -133,6 +133,31 @@ INCAR、KPOINTS、POSCAR、提交脚本、收敛表、能带与态密度数据�
 目录名前的序号就是跑的顺序——先收敛，再声子，最后校准。
 内容定义在 `backend/src/mtcasp/tools/demo_files.py`。
 
+### 其余页面的数据
+
+`up` 还会跑 `mtcasp.tools.seed_demo_data`——把租户、项目、课题组、邀请、
+知识库、交互式会话、集群与资源池、配额、价目表、存储快照都补上。
+**幂等**，重复跑不会造出第二份；单独补一次：
+
+```bash
+cd backend
+python -m mtcasp.tools.seed_demo_data --password 'ChangeMe123!'
+```
+
+各学科的项目各有一棵**自己那套**文件树——分子动力学放力场与系综，
+燃烧放网格与边界条件，声子放 q 点与收敛表。
+内容定义在 `backend/src/mtcasp/tools/demo_content.py`。
+
+交互式会话分两种：
+
+- **运行中的那个是真起了一个容器**——Web 终端与 SSH 接入信息都能用；
+- **已过期与分配失败的两个是历史记录**——用假节点供应方造的，
+  不用为它们留活着的容器。
+
+真会话走接口路径（`mtcasp.tools.submit_demo_job --session`），
+因为它要真分配节点。它申请两核两 G——**本机 Docker 默认只分到两个 CPU**，
+要多了容器起不来，会话直接变成"分配失败"。
+
 ## 常见问题
 
 **任务一直 `QUEUED`**

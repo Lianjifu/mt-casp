@@ -517,6 +517,21 @@ class ProjectRepository:
         )
         return list(self._session.execute(stmt).scalars().all())
 
+    def set_group(
+        self, *, tenant_id: uuid.UUID, project_id: uuid.UUID, group_id: uuid.UUID | None
+    ) -> Project:
+        """把项目挂到课题组下（``None`` 表示解除归属）。
+
+        **一个项目只有一个主属课题组**——跨组共享走
+        ``project_group_access``，那是另一回事。
+        """
+        model = self._session.get(ProjectModel, project_id)
+        if model is None or model.tenant_id != tenant_id:
+            raise NotFoundError("项目不存在")
+        model.group_id = group_id
+        self._session.flush()
+        return _to_project(model)
+
     def update(
         self,
         *,

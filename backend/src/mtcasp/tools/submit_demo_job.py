@@ -96,6 +96,7 @@ def submit_demo_jobs(
     *,
     project_slug: str | None,
     count: int,
+    name_prefix: str = "",
 ) -> list[str]:
     """提交演示任务，返回任务 ID 列表。"""
     template = _pick_template(session)
@@ -116,7 +117,7 @@ def submit_demo_jobs(
             "template_version_id": template_id,
             "parameters": parameters,
             "resource_request": {"cpu_cores": 1, "mem_mb": 1024},
-            "name": f"演示计算 {index + 1}",
+            "name": f"{name_prefix}演示计算 {index + 1}",
             "priority": 100,
             # **幂等键固定**——重复执行拿回同一个任务
             "idempotency_key": f"demo-job-{project_id}-{index + 1}",
@@ -158,6 +159,7 @@ def submit_demo_batch(
     session: AdminSession,
     *,
     project_slug: str | None,
+    name_prefix: str = "",
 ) -> str | None:
     """提交一个演示批次——一组步数扫描的分片。
 
@@ -172,7 +174,7 @@ def submit_demo_batch(
         print("[warn] 没有「示例计算」模板，演示批次没提交", file=sys.stderr)
         return None
 
-    name = "计算步数扫描"
+    name = f"{name_prefix}计算步数扫描"
     for existing in _list_items(session.request("GET", "/api/v1/batches")):
         if existing.get("name") == name:
             print(f"演示批次已存在：{existing.get('id')}")
@@ -208,6 +210,7 @@ def submit_demo_workflow(
     session: AdminSession,
     *,
     project_slug: str | None,
+    name_prefix: str = "",
 ) -> str | None:
     """提交一个演示工作流——**上游产物接到下游输入**。
 
@@ -225,7 +228,7 @@ def submit_demo_workflow(
         print("[warn] 没有「示例计算」模板，演示工作流没提交", file=sys.stderr)
         return None
 
-    name = "计算到复核"
+    name = f"{name_prefix}计算到复核"
     for existing in _list_items(session.request("GET", "/api/v1/workflows")):
         if existing.get("name") == name:
             print(f"演示工作流已存在：{existing.get('id')}")
@@ -273,6 +276,57 @@ def submit_demo_workflow(
     return run_id
 
 
+#: 演示会话的名字——**固定名字才幂等**。
+DEMO_SESSION_NAME = "Fe 声子调试"
+
+#: 演示会话的时限（秒）。**够用一个白天**——
+#: 到点平台自己回收，回收走的是平台自己的路径。
+DEMO_SESSION_TTL_SECONDS = 21_600
+
+
+def submit_demo_session(
+    session: AdminSession,
+    *,
+    project_slug: str | None,
+) -> str | None:
+    """开一个真的交互式会话。
+
+    **走接口而不是直接写库**——会话要真起一个节点，
+    Web 终端与 SSH 接入信息才不是假的。
+
+    **幂等**——已经有一个同名的运行中会话就复用。
+    """
+    project = _pick_project(session, project_slug)
+    if project is None:
+        print("[warn] 项目不存在，演示会话没开", file=sys.stderr)
+        return None
+
+    for existing in _list_items(session.request("GET", "/api/v1/sessions")):
+        if existing.get("name") == DEMO_SESSION_NAME and existing.get("status") == "RUNNING":
+            print(f"演示会话已存在：{existing.get('id')}")
+            return str(existing.get("id"))
+
+    payload = {
+        "project_id": str(project["id"]),
+        "name": DEMO_SESSION_NAME,
+        # **两核两 G**——本机的 Docker 只分到两个 CPU，
+        # 要多了容器根本起不来，会话直接变成"分配失败"
+        "cpu_cores": 2,
+        "mem_mb": 2048,
+        "gpu_count": 0,
+        "partition": "cpu",
+        "ttl_seconds": DEMO_SESSION_TTL_SECONDS,
+    }
+    try:
+        result = session.request("POST", "/api/v1/sessions", payload)
+    except RuntimeError as exc:
+        print(f"[warn] 演示会话没开成：{exc}", file=sys.stderr)
+        return None
+    session_id = str(result.get("id", ""))
+    print(f"已开演示会话：{session_id}")
+    return session_id
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="提交演示任务")
     parser.add_argument("--platform-url", default="http://localhost:8020")
@@ -280,6 +334,11 @@ def main() -> None:
     parser.add_argument("--password", required=True)
     parser.add_argument("--project-slug", default=None)
     parser.add_argument("--count", type=int, default=2)
+    parser.add_argument(
+        "--name-prefix",
+        default="",
+        help="作业/批次/工作流名字的前缀——多个项目各起一批时用它区分",
+    )
     parser.add_argument(
         "--no-batch",
         action="store_true",
@@ -289,6 +348,11 @@ def main() -> None:
         "--no-workflow",
         action="store_true",
         help="不提交演示工作流（工作流页保持空）",
+    )
+    parser.add_argument(
+        "--session",
+        action="store_true",
+        help="开一个真的交互式会话（要能起容器——没 Docker 就跳过）",
     )
     args = parser.parse_args()
 
@@ -301,6 +365,7 @@ def main() -> None:
         session,
         project_slug=args.project_slug,
         count=args.count,
+        name_prefix=args.name_prefix,
     )
     if submitted:
         print(f"已提交 {len(submitted)} 个演示任务：{', '.join(submitted)}")
@@ -309,9 +374,14 @@ def main() -> None:
 
     # **批次与工作流也造一份**——这两页空着看不出平台在做什么
     if not args.no_batch:
-        submit_demo_batch(session, project_slug=args.project_slug)
+        submit_demo_batch(session, project_slug=args.project_slug, name_prefix=args.name_prefix)
     if not args.no_workflow:
-        submit_demo_workflow(session, project_slug=args.project_slug)
+        submit_demo_workflow(session, project_slug=args.project_slug, name_prefix=args.name_prefix)
+
+    # **交互式会话得真起一个节点**——它不是历史数据，
+    # 是此刻就能连进去的活口
+    if args.session:
+        submit_demo_session(session, project_slug=args.project_slug)
 
 
 if __name__ == "__main__":

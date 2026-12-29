@@ -168,19 +168,35 @@ export function UsagePage() {
   const costLines = useMemo(() => cost.data?.lines ?? [], [cost.data])
 
   /**
-   * 成本构成饼图的数据——**按资源类型合并**。
+   * 成本构成——**按资源类型合并**。
    *
    * 后端逐条用量给成本明细，一百条用量就是一百行；直接喂饼图会画出一百个
    * 同名扇区，图例糊成一片。合并后才是"成本花在哪几类资源上"。
+   *
+   * 表格也用这份合并结果——**同一价簿里一种资源类型只有一个单价**，
+   * 合并后的数量与金额跟逐条相加完全相等。
    */
   const costByResource = useMemo(() => {
-    const totals = new Map<string, number>()
+    const totals = new Map<string, { quantity: number; amount: number; line: (typeof costLines)[number] }>()
     for (const line of costLines) {
-      totals.set(line.resource_type, (totals.get(line.resource_type) ?? 0) + line.amount)
+      const current = totals.get(line.resource_type)
+      if (current) {
+        current.quantity += line.quantity
+        current.amount += line.amount
+        continue
+      }
+      totals.set(line.resource_type, { quantity: line.quantity, amount: line.amount, line })
     }
     return [...totals.entries()]
-      .map(([name, value]) => ({ name: resourceTypeLabel(name), value }))
-      .sort((a, b) => b.value - a.value)
+      .map(([resourceType, total]) => ({
+        resource_type: resourceType,
+        label: resourceTypeLabel(resourceType),
+        quantity: total.quantity,
+        unit: total.line.unit,
+        unit_price: total.line.unit_price,
+        amount: total.amount,
+      }))
+      .sort((a, b) => b.amount - a.amount)
   }, [costLines])
 
   async function handleExport() {
@@ -249,12 +265,12 @@ export function UsagePage() {
     },
   ]
 
-  const costColumns: ColumnsType<(typeof costLines)[number]> = [
+  const costColumns: ColumnsType<(typeof costByResource)[number]> = [
     {
       title: '资源类型',
-      dataIndex: 'resource_type',
+      dataIndex: 'label',
       key: 'resource_type',
-      render: (value: string) => resourceTypeLabel(value),
+      render: (value: string) => value,
     },
     {
       title: '数量',
@@ -264,7 +280,7 @@ export function UsagePage() {
       align: 'right',
       render: (value: number, record) => (
         <span className="tabular">
-          {value} {record.unit}
+          {value.toLocaleString('zh-CN')} {record.unit}
         </span>
       ),
     },
@@ -416,7 +432,7 @@ export function UsagePage() {
                       type: 'pie',
                       radius: ['42%', '68%'],
                       center: ['50%', '45%'],
-                      data: costByResource,
+                      data: costByResource.map((item) => ({ name: item.label, value: item.amount })),
                     },
                   ],
                 }}
@@ -458,9 +474,9 @@ export function UsagePage() {
         </Typography.Text>
         <Table
           size="small"
-          rowKey={(record) => `${record.resource_type}-${record.unit}`}
+          rowKey="resource_type"
           columns={costColumns}
-          dataSource={costLines}
+          dataSource={costByResource}
           pagination={false}
           locale={{ emptyText: <EmptyState description="暂无成本明细" /> }}
         />

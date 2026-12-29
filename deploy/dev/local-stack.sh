@@ -196,6 +196,14 @@ do_up() {
     --join-project dft --project-role RESEARCHER \
     --no-example-software --solver-path "$SOLVER_PATH"
 
+  # **把其余页面填满**——租户、项目、课题组、邀请、知识库、
+  # 交互式会话、集群与资源池、配额、价目表、存储快照。
+  # 只造一个租户一个项目的话，管理后台与组织页大半是空的
+  log "补齐演示数据（租户/项目/课题组/知识库/会话/集群…）…"
+  "$PYTHON" -m mtcasp.tools.seed_demo_data \
+    --tenant demo --password "$ADMIN_PASSWORD" \
+    || warn "演示数据没补齐——不影响其余功能"
+
   log "注册本地集群…"
   "$PYTHON" -m mtcasp.tools.register_cluster \
     --platform-url "http://localhost:$API_PORT" \
@@ -225,8 +233,24 @@ do_up() {
   "$PYTHON" -m mtcasp.tools.submit_demo_job \
     --platform-url "http://localhost:$API_PORT" \
     --email "$ADMIN_EMAIL" --password "$ADMIN_PASSWORD" \
-    --project-slug dft --count 2 \
+    --project-slug dft --count 2 --session \
     || warn "演示任务没提交上去——不影响其余功能"
+
+  # **其余项目也各来一批**——只有一个项目有数据的话，
+  # 按项目筛的页面（用量、作业、成本）全是一列一模一样的结果
+  log "其余项目也提交演示任务…"
+  while IFS='|' read -r slug label; do
+    [[ -z "$slug" ]] && continue
+    "$PYTHON" -m mtcasp.tools.submit_demo_job \
+      --platform-url "http://localhost:$API_PORT" \
+      --email "$ADMIN_EMAIL" --password "$ADMIN_PASSWORD" \
+      --project-slug "$slug" --count 2 --name-prefix "${label}·" \
+      || warn "$slug 的演示任务没提交上去——不影响其余功能"
+  done <<'PROJECTS'
+md|分子动力学
+combustion|燃烧与传热
+phonon|声子与热输运
+PROJECTS
 
   if [[ -d "$REPO_ROOT/frontend/node_modules" ]]; then
     log "起前端…"

@@ -621,6 +621,8 @@ def _seed_demo_usage_history(
     template_id: uuid.UUID,
     application_version_id: uuid.UUID,
     days: int = 30,
+    key_prefix: str = "demo-history",
+    profiles: tuple[tuple[str, int, int, float, bool], ...] | None = None,
 ) -> None:
     """造一个月的历史用量（幂等）。
 
@@ -629,7 +631,12 @@ def _seed_demo_usage_history(
     作业 → 尝试 → 调度器记账，走的就是生产那条路（``record_attempt_usage``）。
 
     **不塞进迁移**——迁移只管结构，演示数据由显式命令生成。
+
+    ``profiles`` 给出这个项目自己的作业画像——不同学科的算例
+    名字与机器规格差得很远，全用一套画像一眼就看出是凑的。
     """
+    if profiles is None:
+        profiles = _DEMO_USAGE_PROFILES
     from sqlalchemy import select
 
     from mtcasp.application.usage_service import StepUsage, record_attempt_usage
@@ -639,9 +646,13 @@ def _seed_demo_usage_history(
 
     jobs_repo = JobRepository(session)
 
-    # **幂等**——按幂等键前缀判断，造过就不再造
+    # **幂等**——按幂等键前缀判断，造过就不再造。
+    # **连项目一起看**——前缀可以复用，作业却不该串项目。
     existing = session.execute(
-        select(JobModel.id).where(JobModel.idempotency_key.like("demo-history-%")).limit(1)
+        select(JobModel.id)
+        .where(JobModel.idempotency_key.like(f"{key_prefix}-%"))
+        .where(JobModel.project_id == project_id)
+        .limit(1)
     ).scalar_one_or_none()
     if existing is not None:
         return
@@ -690,9 +701,7 @@ def _seed_demo_usage_history(
     now = datetime.now(UTC)
     total = days * 2
     for index in range(total):
-        name, cpu_cores, mem_mb, hours, succeeded = _DEMO_USAGE_PROFILES[
-            index % len(_DEMO_USAGE_PROFILES)
-        ]
+        name, cpu_cores, mem_mb, hours, succeeded = profiles[index % len(profiles)]
         # 往回铺：一天两条，最后一条落在今天
         started = now - timedelta(
             days=total // 2 - index // 2,
@@ -707,8 +716,8 @@ def _seed_demo_usage_history(
             template_version_id=template_id,
             application_version_id=application_version_id,
             status="SUCCEEDED" if succeeded else "FAILED",
-            idempotency_key=f"demo-history-{index:04d}",
-            request_hash=f"demo-history-hash-{index:04d}",
+            idempotency_key=f"{key_prefix}-{index:04d}",
+            request_hash=f"{key_prefix}-hash-{index:04d}",
             submitter_id=user_id,
             # **名字带序号**——同一批计算起几十个作业，
             # 都叫"结构优化"的话列表里看着像出错了。
@@ -731,7 +740,7 @@ def _seed_demo_usage_history(
             attempt_id=attempt.id,
             steps=[
                 StepUsage(
-                    external_ref=f"demo-history-{index:04d}:0",
+                    external_ref=f"{key_prefix}-{index:04d}:0",
                     cpu_cores=cpu_cores,
                     gpu_count=0,
                     mem_mb=mem_mb,

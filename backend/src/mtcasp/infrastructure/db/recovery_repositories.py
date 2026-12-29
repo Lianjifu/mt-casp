@@ -158,6 +158,10 @@ class ReconciliationRepository:
 
         只取"最新一条上报比尝试上次消化的时刻更新"的尝试——
         已经处理过的上报不会被反复扫描。
+
+        **一条上报都没有的尝试不进这个集合**——
+        否则它们会把 ``limit`` 的名额占满，真正带着新上报的尝试
+        反而排在窗口外面，永远等不到消化。
         """
         latest_reported = (
             select(func.max(AttemptStatusReportModel.reported_at))
@@ -167,6 +171,7 @@ class ReconciliationRepository:
         )
         stmt: Select[Any] = (
             select(JobAttemptModel)
+            .where(latest_reported.is_not(None))
             .where(
                 or_(
                     JobAttemptModel.last_report_at.is_(None),

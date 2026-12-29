@@ -44,6 +44,7 @@ import {
 } from '@/api/groups'
 import { useQuery } from '@tanstack/react-query'
 import { useCursorPage } from '@/api/useCursorPage'
+import { useUserNames } from '@/api/members'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadMore } from '@/components/common/LoadMore'
 import { Page } from '@/components/common/Page'
@@ -102,6 +103,7 @@ export function GroupsPage() {
   })
 
   const detailMap = useMemo(() => details.data ?? {}, [details.data])
+  const userNames = useUserNames()
 
   const stats = useMemo(() => {
     const members = Object.values(detailMap).reduce((sum, group) => sum + group.member_count, 0)
@@ -142,13 +144,20 @@ export function GroupsPage() {
       width: 140,
       render: (value: string | null | undefined, record) => {
         const leader = detailMap[record.id]?.leader_user_id ?? value
-        return leader ? (
+        if (!leader) {
+          return (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              未指定
+            </Typography.Text>
+          )
+        }
+        // **摆姓名，不摆 UUID**——一串十六进制谁也认不出来
+        const name = userNames.get(leader)?.display_name
+        return name ? (
+          <Typography.Text style={{ fontSize: 12 }}>{name}</Typography.Text>
+        ) : (
           <Typography.Text copyable={{ text: leader }} style={{ fontSize: 12 }}>
             {leader.slice(0, 8)}
-          </Typography.Text>
-        ) : (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            未指定
           </Typography.Text>
         )
       },

@@ -265,6 +265,54 @@ def test_running_report_advances_job_to_running(
     assert _job_row(db_session, job_id).status == JobStatus.RUNNING.value
 
 
+def test_report_is_not_starved_by_attempts_without_reports(
+    client: TestClient, workspace: dict[str, Any], db_session: Session
+) -> None:
+    """一条上报都没有的尝试不能把消化窗口占满。
+
+    **扫描窗口有上限**（默认一百条）——前面挤着一百多条
+    没有上报的尝试时，真正带着新上报的那条也得被消化掉，
+    否则任务会一直卡在"已提交"。
+    """
+    from mtcasp.infrastructure.db.job_repositories import JobRepository
+
+    jobs_repo = JobRepository(db_session)
+    for index in range(120):
+        filler = jobs_repo.create(
+            tenant_id=workspace["tenant_id"],
+            project_id=workspace["project_id"],
+            template_version_id=workspace["template_id"],
+            application_version_id=workspace["version_id"],
+            status="SUCCEEDED",
+            idempotency_key=f"filler-{index:04d}",
+            request_hash=f"filler-hash-{index:04d}",
+            submitter_id=workspace["user_id"],
+            name=f"占位作业 #{index:03d}",
+            resource_request={"cpu_cores": 1, "mem_mb": 1024, "gpu_count": 0},
+        )
+        jobs_repo.create_attempt(job_id=filler.id, attempt_number=1, status="SUCCEEDED")
+    db_session.commit()
+
+    job_id = _submit(client, workspace, "rec-starved")
+    run_tick(db_session, config=DISPATCH_CONFIG)
+    db_session.commit()
+    attempt = _attempt_row(db_session, job_id)
+    assert attempt is not None
+
+    record_attempt_status(
+        db_session, attempt_id=attempt.id, state="COMPLETED", external_job_id="7654321"
+    )
+    db_session.commit()
+
+    report = reconcile_attempt_reports(
+        db_session, config=RECONCILE_CONFIG, alerts=CollectingAlertSink()
+    )
+    db_session.commit()
+
+    assert report.states_advanced == 1
+    assert _job_row(db_session, job_id).status == JobStatus.COLLECTING.value
+
+
 def test_report_is_not_processed_twice(
     client: TestClient, workspace: dict[str, Any], db_session: Session
 ) -> None:
